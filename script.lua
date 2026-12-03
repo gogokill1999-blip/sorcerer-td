@@ -1,12 +1,9 @@
 -- ============================================================
--- Sorcerer TD | Premium Hub v4.7 (Selectors + Chunked Copy)
+-- Sorcerer TD | Premium Hub v4.8.2 (Exact Timer Path)
 -- ============================================================
--- CHANGELOG v4.7:
--- [NEW] createSelector() — выпадающий список для textbox
--- [NEW] Crates dropdown (GoldCrate, CasinoCrate, SilverCrate, custom)
--- [NEW] Roll tower name dropdown (из твоих башен)
--- [NEW] Shop items dropdown
--- [NEW] Data tab: копирование по секциям + auto-chunk
+-- CHANGELOG v4.8.2:
+-- [FIX] Точная привязка к таймеру Workspace.PinataInfo.PinataRushInfo.Timer
+-- [FIX] Не телепортируется, пока таймер показывает "Next"
 -- ============================================================
 
 local Players = game:GetService("Players")
@@ -77,6 +74,7 @@ task.spawn(refreshData)
 local SETTINGS_FILE = "SorcererTD_Settings.json"
 local DefaultSettings = {
     PinataState = false, AutoStartState = false, AutoRestartState = false,
+    PinataAutoRejoin = false, PinataMinPlayers = 15, PinataRejoinMode = "Teleport (новый сервер)",
     CrateType = "GoldCrate", ShopItem = "CursedScroll",
     AnnShopItem = "AnniversaryCrystals", AnnShopQty = 1,
     RollUUID = "", RollTarget = "", RollDelay = 0.5,
@@ -128,7 +126,7 @@ local Title = Instance.new("TextLabel")
 Title.Size = UDim2.new(1, -100, 1, 0)
 Title.Position = UDim2.new(0, 20, 0, 0)
 Title.BackgroundTransparency = 1
-Title.Text = "Sorcerer Hub | v4.7"
+Title.Text = "Sorcerer Hub | v4.8.2"
 Title.TextColor3 = Color3.fromRGB(255, 255, 255)
 Title.TextSize = 16
 Title.Font = Enum.Font.GothamBold
@@ -287,9 +285,8 @@ local function createLabel(parent, text, pos, size, color, sz)
     return lbl
 end
 
--- ============ SELECTOR (модалка выбора) ============
+-- ============ SELECTOR (модалка) ============
 local function createSelector(getOptions, onPick, title)
-    -- Оверлей на весь экран
     local overlay = Instance.new("Frame")
     overlay.Size = UDim2.new(1, 0, 1, 0)
     overlay.BackgroundColor3 = Color3.fromRGB(0, 0, 0)
@@ -398,16 +395,8 @@ local function createSelector(getOptions, onPick, title)
     overlay.MouseButton1Click:Connect(function(input)
         if input.Target == overlay then overlay:Destroy() end
     end)
-
-    -- Возвращаем функцию обновления options (на случай если данные обновились)
-    return function(newOptions)
-        options = newOptions or {}
-        rebuild(searchBox.Text or "")
-    end
 end
 
--- ============ INPUT + SELECTOR КОМБО ============
--- Возвращает: textbox, triggerBtn, setOptionsFn
 local function createInputWithSelector(parent, text, pos, width, placeholder, getOptionsFn, title)
     local box = Instance.new("TextBox")
     box.Size = UDim2.new(0, width - 32, 0, 28)
@@ -438,7 +427,6 @@ local function createInputWithSelector(parent, text, pos, width, placeholder, ge
     arrow.MouseButton1Click:Connect(function()
         createSelector(getOptionsFn, function(picked)
             box.Text = picked
-            box:GetPropertyChangedSignal("Text")  -- trigger FocusLost
         end, title)
     end)
 
@@ -473,7 +461,6 @@ local function getTowerNameOptions()
 end
 
 local function getTowerUuidOptions()
-    -- "Name (uuid)" формат для читаемости
     local list = {}
     if CachedData and CachedData.Towers then
         for uuid, t in pairs(CachedData.Towers) do
@@ -489,9 +476,11 @@ end
 -- ============ FARM TAB ============
 local farmPage = Tabs["Farm"]
 
-local pinataCard = createCard(farmPage, "Авто-Пеньята", 70)
+-- Карточка 1: Умная пеньята
+local pinataCard = createCard(farmPage, "Авто-Пеньята (Smart + Auto-Rejoin)", 195)
 local pinataAutoState = Settings.PinataState
-local pinataBtn = createBtn(pinataCard, pinataAutoState and "ВКЛ" or "ВЫКЛ", UDim2.new(0, 15, 0, 35), UDim2.new(0, 150, 0, 28))
+local pinataBtn = createBtn(pinataCard, pinataAutoState and "ВКЛ" or "ВЫКЛ",
+    UDim2.new(0, 15, 0, 35), UDim2.new(0, 130, 0, 28))
 pinataBtn.BackgroundColor3 = pinataAutoState and Color3.fromRGB(40, 150, 60) or Color3.fromRGB(150, 50, 50)
 pinataBtn.MouseButton1Click:Connect(function()
     pinataAutoState = not pinataAutoState
@@ -501,12 +490,59 @@ pinataBtn.MouseButton1Click:Connect(function()
     saveSettings()
 end)
 
+local pinataStatus = createLabel(pinataCard, "Ожидание...",
+    UDim2.new(0, 155, 0, 40), UDim2.new(1, -170, 0, 20),
+    Color3.fromRGB(180, 220, 255), 11)
+
+createLabel(pinataCard, "Авто-реджойн если игроков < N:",
+    UDim2.new(0, 15, 0, 72), UDim2.new(0, 230, 0, 16), Color3.fromRGB(200, 200, 255), 11)
+
+local autoRejoinState = Settings.PinataAutoRejoin or false
+local autoRejoinBtn = createBtn(pinataCard, autoRejoinState and "ВКЛ" or "ВЫКЛ",
+    UDim2.new(0, 245, 0, 70), UDim2.new(0, 55, 0, 28))
+autoRejoinBtn.BackgroundColor3 = autoRejoinState and Color3.fromRGB(40, 150, 60) or Color3.fromRGB(150, 50, 50)
+autoRejoinBtn.MouseButton1Click:Connect(function()
+    autoRejoinState = not autoRejoinState
+    Settings.PinataAutoRejoin = autoRejoinState
+    autoRejoinBtn.Text = autoRejoinState and "ВКЛ" or "ВЫКЛ"
+    autoRejoinBtn.BackgroundColor3 = autoRejoinState and Color3.fromRGB(40, 150, 60) or Color3.fromRGB(150, 50, 50)
+    saveSettings()
+end)
+
+local minPlayersBox = createInputWithSelector(pinataCard, tostring(Settings.PinataMinPlayers or 15),
+    UDim2.new(0, 305, 0, 70), 70, "15",
+    function() return {"5","10","15","20","25","30","40"} end, "Минимум игроков")
+minPlayersBox.FocusLost:Connect(function()
+    Settings.PinataMinPlayers = tonumber(minPlayersBox.Text) or 15
+    saveSettings()
+end)
+
+createLabel(pinataCard, "Действие при малом онлайне:",
+    UDim2.new(0, 15, 0, 110), UDim2.new(0, 230, 0, 16), Color3.fromRGB(200, 200, 255), 11)
+
+local rejoinModeBox = createInputWithSelector(pinataCard, Settings.PinataRejoinMode or "Teleport (новый сервер)",
+    UDim2.new(0, 15, 0, 128), 300, "Teleport (новый сервер)",
+    function() return {"Teleport (новый сервер)", "Leave (лобби)", "Wait (ничего не делать)"} end,
+    "Режим реджойна")
+rejoinModeBox.FocusLost:Connect(function()
+    Settings.PinataRejoinMode = rejoinModeBox.Text
+    saveSettings()
+end)
+
+local pinataInfo = createLabel(pinataCard,
+    "Smart: ждет пока порталы появятся и есть свободные места. Teleport = ищет живой сервер.",
+    UDim2.new(0, 15, 0, 165), UDim2.new(1, -30, 0, 25),
+    Color3.fromRGB(150, 150, 190), 9)
+pinataInfo.TextWrapped = true
+
+-- Карточка 2: Забрать всё
 local claimCard = createCard(farmPage, "Забрать всё (data-driven)", 95)
 local claimBtn = createBtn(claimCard, "Забрать всё", UDim2.new(0, 15, 0, 35), UDim2.new(0, 200, 0, 28))
 local claimStatus = createLabel(claimCard, "", UDim2.new(0, 15, 0, 68), UDim2.new(1, -30, 0, 20), Color3.fromRGB(180, 255, 180))
 
+-- Карточка 3: Призыв крэйтов
 local summonCard = createCard(farmPage, "Призыв крэйтов", 105)
-local crateBox, _ = createInputWithSelector(summonCard, Settings.CrateType,
+local crateBox = createInputWithSelector(summonCard, Settings.CrateType,
     UDim2.new(0, 15, 0, 35), 160, "CrateType", function() return CRATE_OPTIONS end, "Выбор крэйта")
 crateBox.FocusLost:Connect(function() Settings.CrateType = crateBox.Text; saveSettings() end)
 local summon1Btn = createBtn(summonCard, "x1", UDim2.new(0, 185, 0, 35), UDim2.new(0, 55, 0, 28))
@@ -514,6 +550,7 @@ local summon10Btn = createBtn(summonCard, "x10", UDim2.new(0, 245, 0, 35), UDim2
 local summonAllBtn = createBtn(summonCard, "ALL", UDim2.new(0, 305, 0, 35), UDim2.new(0, 60, 0, 28))
 local summonStatus = createLabel(summonCard, "", UDim2.new(0, 15, 0, 68), UDim2.new(1, -30, 0, 20), Color3.fromRGB(180, 255, 180))
 
+-- Карточка 4: Призыв пиньят
 local pinataSummonCard = createCard(farmPage, "Призыв пиньят", 70)
 local pinataS1 = createBtn(pinataSummonCard, "x1", UDim2.new(0, 15, 0, 35), UDim2.new(0, 55, 0, 28))
 local pinataS10 = createBtn(pinataSummonCard, "x10", UDim2.new(0, 80, 0, 35), UDim2.new(0, 55, 0, 28))
@@ -555,7 +592,6 @@ local leaveBtn = createBtn(exitCard, "В лобби (Leave)", UDim2.new(0, 15, 0
 
 -- ============ SHOP TAB ============
 local shopPage = Tabs["Shop"]
-
 local traitShopCard = createCard(shopPage, "Trait Shop", 95)
 local shopItemBox = createInputWithSelector(traitShopCard, Settings.ShopItem,
     UDim2.new(0, 15, 0, 35), 200, "ItemName", function() return SHOP_OPTIONS end, "Trait Shop Items")
@@ -581,7 +617,6 @@ local annStatus = createLabel(annShopCard, "Например: AnniversaryCrystal
 
 -- ============ ROLL TAB ============
 local rollPage = Tabs["Roll"]
-
 local rollCard = createCard(rollPage, "Auto-Roll Trait", 240)
 createLabel(rollCard, "Tower name (▼ = выбор из твоих башен):", UDim2.new(0, 15, 0, 30), UDim2.new(1, -30, 0, 16))
 local rollNameBox = createInputWithSelector(rollCard, "",
@@ -594,7 +629,6 @@ local uuidBox = createInputWithSelector(rollCard, Settings.RollUUID,
     UDim2.new(0, 15, 0, 100), 330, "xxxxxxxx-xxxx-xxxx-xxxx-xxxxxxxxxxxx",
     function() return getTowerUuidOptions() end, "UUID → нажми чтобы вставить")
 uuidBox.FocusLost:Connect(function()
-    -- Если выбрали "Name | uuid" — берём только uuid
     local text = uuidBox.Text
     local uuidOnly = text:match("|%s*([%w%-]+)$")
     if uuidOnly then uuidBox.Text = uuidOnly; text = uuidOnly end
@@ -671,9 +705,8 @@ tl.SortOrder = Enum.SortOrder.LayoutOrder
 tl.Padding = UDim.new(0, 3)
 tl.Parent = towersList
 
--- ============ DATA TAB (CHUNKED COPY) ============
+-- ============ DATA TAB ============
 local dataPage = Tabs["Data"]
-
 local dataCard = createCard(dataPage, "Копирование данных (по секциям)", 200)
 local refreshDataBtn = createBtn(dataCard, "Обновить", UDim2.new(0, 15, 0, 35), UDim2.new(0, 100, 0, 28))
 local copyAllBtn = createBtn(dataCard, "Всё (JSON)", UDim2.new(0, 125, 0, 35), UDim2.new(0, 130, 0, 28))
@@ -688,12 +721,10 @@ local sections = {
     {name = "Inventory",   get = function() return CachedData and CachedData.Inventory or {} end},
     {name = "DisasterIslands", get = function() return CachedData and CachedData.DisasterIslands or {} end},
 }
-local sectionBtns = {}
 for i, sec in ipairs(sections) do
     local col = (i - 1) % 2
     local row = math.floor((i - 1) / 2)
     local b = createBtn(dataCard, sec.name, UDim2.new(0, 15 + col * 195, 0, 90 + row * 32), UDim2.new(0, 185, 0, 28))
-    sectionBtns[sec.name] = b
     b.MouseButton1Click:Connect(function()
         if not CachedData then
             dataInfoLabel.Text = "Сначала нажми Обновить"
@@ -705,7 +736,6 @@ for i, sec in ipairs(sections) do
     end)
 end
 
--- Chunked copy для "всё"
 local chunksCard = createCard(dataPage, "Копирование частями (если буфер обрезает)", 180)
 local chunkInfoLabel = createLabel(chunksCard, "Сначала нажми 'Всё (JSON)' или 'Обновить'", UDim2.new(0, 15, 0, 30), UDim2.new(1, -30, 0, 16))
 local chunkButtonsFrame = Instance.new("Frame")
@@ -802,7 +832,6 @@ plusBtn.MouseButton1Click:Connect(function() if Settings.Scale < 1.5 then Settin
 -- ==================== ЛОГИКА =================================
 -- ============================================================
 
--- Portal / Piniata
 local function teleportTo(pos)
     local char = LocalPlayer.Character
     if char and char:FindFirstChild("HumanoidRootPart") then
@@ -832,7 +861,7 @@ local function getBestPortal()
             end
         end
     end
-    return best
+    return best, highest
 end
 
 local function triggerPrompt(prompt)
@@ -848,29 +877,140 @@ local function triggerPrompt(prompt)
     end
 end
 
+-- ============================================================
+-- ============ SMART AUTO-PINIATA (v4.8.2) ====================
+-- ============================================================
+local pinataRejoinCooldown = 0
+local pinataLastState = ""
+
+-- 1. Получаем точный TextLabel с таймером
+local function getPinataTimerGui()
+    local info = Workspace:FindFirstChild("PinataInfo")
+    if not info then return nil end
+    local rushInfo = info:FindFirstChild("PinataRushInfo")
+    if not rushInfo then return nil end
+    local timer = rushInfo:FindFirstChild("Timer")
+    if not timer then return nil end
+    local bbGui = timer:FindFirstChild("BillboardGui")
+    if not bbGui then return nil end
+    local title = bbGui:FindFirstChild("Title")
+    if title and title:IsA("TextLabel") then return title end
+    return nil
+end
+
+-- 2. Проверяем, активно ли событие (если в тексте "Next" или "in:", значит нет)
+local function isPinataActive()
+    local timerLabel = getPinataTimerGui()
+    if not timerLabel then return false end -- нет таймера = не активно
+    local text = timerLabel.Text
+    if string.find(text, "Next") or string.find(text, "in:") then
+        return false
+    end
+    return true
+end
+
+local function doPinataRejoin()
+    local mode = Settings.PinataRejoinMode or "Teleport (новый сервер)"
+    if mode == "Teleport (новый сервер)" then
+        pcall(function() TeleportService:Teleport(game.PlaceId, LocalPlayer) end)
+        return true
+    elseif mode == "Leave (лобби)" then
+        if R.Leave then
+            pcall(function() R.Leave:FireServer() end)
+            return true
+        end
+    end
+    return false
+end
+
 task.spawn(function()
-    while task.wait(3) do
-        if pinataAutoState then
-            local best = getBestPortal()
-            if best then
-                local part = best:FindFirstChildWhichIsA("BasePart")
-                local prompt = best:FindFirstChildWhichIsA("ProximityPrompt", true)
-                local char = LocalPlayer.Character
-                local hrp = char and char:FindFirstChild("HumanoidRootPart")
-                if part and hrp then
-                    if (hrp.Position - part.Position).Magnitude > 15 then
-                        teleportTo(part.Position)
-                        task.wait(1.5)
-                    end
-                    triggerPrompt(prompt)
-                    task.wait(5)
-                end
+    while task.wait(1.5) do -- Проверяем чуть быстрее (каждые 1.5с)
+        if not pinataAutoState then
+            if pinataLastState ~= "off" then
+                pinataStatus.Text = "Авто-пеньята выключена"
+                pinataStatus.TextColor3 = Color3.fromRGB(180, 180, 220)
+                pinataLastState = "off"
             end
+            continue
+        end
+
+        local now = tick()
+        local minP = tonumber(Settings.PinataMinPlayers) or 15
+        local pcount = #Players:GetPlayers()
+
+        -- 1. AUTO-REJOIN проверка
+        if autoRejoinState
+            and Settings.PinataRejoinMode ~= "Wait (ничего не делать)"
+            and pcount < minP
+            and now > pinataRejoinCooldown
+        then
+            pinataStatus.Text = ("Реджойн: %d/%d игроков..."):format(pcount, minP)
+            pinataStatus.TextColor3 = Color3.fromRGB(255, 180, 80)
+            pinataRejoinCooldown = now + 30
+            pinataLastState = "rejoining"
+            local ok = doPinataRejoin()
+            if ok then task.wait(20) else task.wait(5) end
+            continue
+        end
+
+        -- 2. Проверка таймера (идет ли событие?)
+        if not isPinataActive() then
+            local timerLabel = getPinataTimerGui()
+            if timerLabel then
+                pinataStatus.Text = timerLabel.Text -- Показываем точный текст, например "Next Piñata Rush in: 01:02"
+            else
+                pinataStatus.Text = "Жду информацию о пеньяте..."
+            end
+            pinataStatus.TextColor3 = Color3.fromRGB(180, 180, 220)
+            pinataLastState = "wait_event"
+            continue
+        end
+
+        -- 3. Событие активно. Ждём появления порталов
+        local tpFolder = Workspace:FindFirstChild("PinataTeleporters")
+        if not tpFolder or #tpFolder:GetChildren() == 0 then
+            if pinataLastState ~= "wait_portals" then
+                pinataStatus.Text = "Событие активно, жду порталы..."
+                pinataStatus.TextColor3 = Color3.fromRGB(180, 220, 255)
+                pinataLastState = "wait_portals"
+            end
+            continue
+        end
+
+        -- 4. Ищем открытый портал
+        local bestPortal, bestCount = getBestPortal()
+        if not bestPortal then
+            if pinataLastState ~= "wait_open" then
+                pinataStatus.Text = ("Все порталы заняты, жду... (%d/сервер)"):format(pcount)
+                pinataStatus.TextColor3 = Color3.fromRGB(255, 180, 80)
+                pinataLastState = "wait_open"
+            end
+            continue
+        end
+
+        -- 5. Телепорт + промпт
+        local targetPart = bestPortal:FindFirstChildWhichIsA("BasePart")
+        local prompt = bestPortal:FindFirstChildWhichIsA("ProximityPrompt", true)
+        local char = LocalPlayer.Character
+        local hrp = char and char:FindFirstChild("HumanoidRootPart")
+
+        if targetPart and hrp then
+            pinataStatus.Text = ("Вход в портал (%d игр.)..."):format(bestCount or 0)
+            pinataStatus.TextColor3 = Color3.fromRGB(100, 255, 100)
+            pinataLastState = "teleporting"
+
+            if (hrp.Position - targetPart.Position).Magnitude > 15 then
+                teleportTo(targetPart.Position)
+                task.wait(1.5)
+            end
+            triggerPrompt(prompt)
+            task.wait(6)
+            pinataLastState = ""
         end
     end
 end)
 
--- Auto-Restart
+-- ============ AUTO-RESTART ============
 local function setupCharacter(char)
     local hum = char:WaitForChild("Humanoid", 5)
     if hum then
@@ -924,7 +1064,7 @@ leaveBtn.MouseButton1Click:Connect(function()
     end
 end)
 
--- Claim All
+-- ============ CLAIM ALL ============
 local function claimAll()
     if not CachedData then refreshData() end
     if not CachedData then return 0 end
@@ -1344,4 +1484,4 @@ end)
 
 CloseBtn.MouseButton1Click:Connect(function() ScreenGui:Destroy() end)
 
-print(">>> [Sorcerer Hub v4.7] loaded")
+print(">>> [Sorcerer Hub v4.8.2] loaded")
