@@ -1,13 +1,12 @@
 -- ============================================================
--- Sorcerer TD | Premium Hub v4.6 (Data-Driven)
+-- Sorcerer TD | Premium Hub v4.7 (Selectors + Chunked Copy)
 -- ============================================================
--- CHANGELOG v4.6:
--- [FIX] ClaimGift path: Remotes.ClaimGift (был Anniversary.ClaimGift)
--- [NEW] GetAllData cache — используется везде
--- [NEW] Tab "Codes": все ~80 кодов, 1 кнопка на редим
--- [NEW] Tab "Equip": auto-equip по приоритету башен
--- [NEW] Auto-Roll: автопоиск UUID по имени башни
--- [NEW] Claim All: data-driven (только неполученное)
+-- CHANGELOG v4.7:
+-- [NEW] createSelector() — выпадающий список для textbox
+-- [NEW] Crates dropdown (GoldCrate, CasinoCrate, SilverCrate, custom)
+-- [NEW] Roll tower name dropdown (из твоих башен)
+-- [NEW] Shop items dropdown
+-- [NEW] Data tab: копирование по секциям + auto-chunk
 -- ============================================================
 
 local Players = game:GetService("Players")
@@ -34,7 +33,6 @@ local function getRemote(...)
     end
     return cur
 end
-
 local function findRemote(name, cls)
     for _, obj in ipairs(ReplicatedStorage:GetDescendants()) do
         if obj.Name == name and (not cls or obj:IsA(cls)) then return obj end
@@ -46,8 +44,7 @@ local R = {
     Summon          = getRemote("Remotes", "Crates", "Summon"),
     OpenCrate       = getRemote("Remotes", "Crates", "OpenCrate"),
     PiniataSummon   = getRemote("Remotes", "Anniversary", "PiniataSummon"),
-    PinataInventory = getRemote("Remotes", "Anniversary", "PinataInventory"),
-    ClaimGift       = getRemote("Remotes", "ClaimGift"),           -- FIX: top-level!
+    ClaimGift       = getRemote("Remotes", "ClaimGift"),
     ClaimDaily      = findRemote("ClaimDaily", "RemoteEvent"),
     BuyShopItem     = getRemote("Remotes", "Anniversary", "BuyShopItem"),
     ClaimQuest      = getRemote("Remotes", "Quests", "ClaimQuest"),
@@ -65,7 +62,6 @@ local R = {
 
 -- ============ DATA CACHE ============
 local CachedData = nil
-
 local function refreshData()
     if not R.GetAllData then return false end
     local ok, data = pcall(function() return R.GetAllData:InvokeServer() end)
@@ -75,16 +71,13 @@ local function refreshData()
     end
     return false
 end
-
--- Загружаем при старте
 task.spawn(refreshData)
 
 -- ============ SETTINGS ============
 local SETTINGS_FILE = "SorcererTD_Settings.json"
 local DefaultSettings = {
     PinataState = false, AutoStartState = false, AutoRestartState = false,
-    CrateType = "GoldCrate", CrateQty = 10,
-    ShopItem = "CursedScroll", ShopQty = 1,
+    CrateType = "GoldCrate", ShopItem = "CursedScroll",
     AnnShopItem = "AnniversaryCrystals", AnnShopQty = 1,
     RollUUID = "", RollTarget = "", RollDelay = 0.5,
     Scale = 1, PosX = 0.5, PosXOffset = -240, PosY = 0.5, PosYOffset = -160
@@ -101,7 +94,7 @@ local function saveSettings()
     pcall(function() writefile(SETTINGS_FILE, HttpService:JSONEncode(Settings)) end)
 end
 
--- ============ UI HELPERS ============
+-- ============ UI BASE ============
 local GUI_PARENT = LocalPlayer:WaitForChild("PlayerGui")
 local old = GUI_PARENT:FindFirstChild("SorcererTD_Hub")
 if old then old:Destroy() end
@@ -114,7 +107,7 @@ ScreenGui.DisplayOrder = 999
 ScreenGui.Parent = GUI_PARENT
 
 local MainFrame = Instance.new("Frame")
-MainFrame.Size = UDim2.new(0, 540 * Settings.Scale, 0, 420 * Settings.Scale)
+MainFrame.Size = UDim2.new(0, 540 * Settings.Scale, 0, 440 * Settings.Scale)
 MainFrame.Position = UDim2.new(Settings.PosX, Settings.PosXOffset, Settings.PosY, Settings.PosYOffset)
 MainFrame.BackgroundColor3 = Color3.fromRGB(20, 20, 28)
 MainFrame.BackgroundTransparency = 0.05
@@ -135,7 +128,7 @@ local Title = Instance.new("TextLabel")
 Title.Size = UDim2.new(1, -100, 1, 0)
 Title.Position = UDim2.new(0, 20, 0, 0)
 Title.BackgroundTransparency = 1
-Title.Text = "Sorcerer Hub | v4.6"
+Title.Text = "Sorcerer Hub | v4.7"
 Title.TextColor3 = Color3.fromRGB(255, 255, 255)
 Title.TextSize = 16
 Title.Font = Enum.Font.GothamBold
@@ -280,10 +273,145 @@ local function createBtn(parent, text, pos, size)
     return btn
 end
 
-local function createTextbox(parent, text, pos, size, placeholder)
+local function createLabel(parent, text, pos, size, color, sz)
+    local lbl = Instance.new("TextLabel")
+    lbl.Size = size or UDim2.new(1, -20, 0, 16)
+    lbl.Position = pos or UDim2.new(0, 15, 0, 30)
+    lbl.BackgroundTransparency = 1
+    lbl.Text = text
+    lbl.TextColor3 = color or Color3.fromRGB(200, 200, 255)
+    lbl.Font = Enum.Font.GothamMedium
+    lbl.TextSize = sz or 11
+    lbl.TextXAlignment = Enum.TextXAlignment.Left
+    lbl.Parent = parent
+    return lbl
+end
+
+-- ============ SELECTOR (модалка выбора) ============
+local function createSelector(getOptions, onPick, title)
+    -- Оверлей на весь экран
+    local overlay = Instance.new("Frame")
+    overlay.Size = UDim2.new(1, 0, 1, 0)
+    overlay.BackgroundColor3 = Color3.fromRGB(0, 0, 0)
+    overlay.BackgroundTransparency = 0.4
+    overlay.BorderSizePixel = 0
+    overlay.ZIndex = 50
+    overlay.Parent = ScreenGui
+
+    local panel = Instance.new("Frame")
+    panel.Size = UDim2.new(0, 420, 0, 500)
+    panel.Position = UDim2.new(0.5, -210, 0.5, -250)
+    panel.BackgroundColor3 = Color3.fromRGB(25, 25, 35)
+    panel.BorderSizePixel = 0
+    panel.ZIndex = 51
+    panel.Parent = overlay
+    Instance.new("UICorner", panel).CornerRadius = UDim.new(0, 10)
+    Instance.new("UIStroke", panel).Color = Color3.fromRGB(100, 80, 160)
+
+    local tl = Instance.new("TextLabel")
+    tl.Size = UDim2.new(1, -70, 0, 35)
+    tl.Position = UDim2.new(0, 15, 0, 5)
+    tl.BackgroundTransparency = 1
+    tl.Text = title or "Выбор"
+    tl.TextColor3 = Color3.fromRGB(255, 255, 255)
+    tl.Font = Enum.Font.GothamBold
+    tl.TextSize = 14
+    tl.TextXAlignment = Enum.TextXAlignment.Left
+    tl.ZIndex = 52
+    tl.Parent = panel
+
+    local closeBtn = Instance.new("TextButton")
+    closeBtn.Size = UDim2.new(0, 30, 0, 30)
+    closeBtn.Position = UDim2.new(1, -40, 0, 5)
+    closeBtn.BackgroundColor3 = Color3.fromRGB(150, 50, 50)
+    closeBtn.Text = "X"
+    closeBtn.TextColor3 = Color3.fromRGB(255, 255, 255)
+    closeBtn.Font = Enum.Font.GothamBold
+    closeBtn.ZIndex = 52
+    closeBtn.Parent = panel
+    Instance.new("UICorner", closeBtn).CornerRadius = UDim.new(0, 5)
+
+    local searchBox = Instance.new("TextBox")
+    searchBox.Size = UDim2.new(1, -30, 0, 30)
+    searchBox.Position = UDim2.new(0, 15, 0, 45)
+    searchBox.BackgroundColor3 = Color3.fromRGB(40, 40, 55)
+    searchBox.Text = ""
+    searchBox.PlaceholderText = "Поиск..."
+    searchBox.TextColor3 = Color3.fromRGB(255, 255, 255)
+    searchBox.PlaceholderColor3 = Color3.fromRGB(120, 120, 140)
+    searchBox.Font = Enum.Font.GothamMedium
+    searchBox.TextSize = 12
+    searchBox.ZIndex = 52
+    searchBox.Parent = panel
+    Instance.new("UICorner", searchBox).CornerRadius = UDim.new(0, 6)
+
+    local scroll = Instance.new("ScrollingFrame")
+    scroll.Size = UDim2.new(1, -30, 1, -90)
+    scroll.Position = UDim2.new(0, 15, 0, 85)
+    scroll.BackgroundTransparency = 1
+    scroll.BorderSizePixel = 0
+    scroll.ScrollBarThickness = 4
+    scroll.ScrollBarImageColor3 = Color3.fromRGB(100, 70, 200)
+    scroll.CanvasSize = UDim2.new(0, 0, 0, 0)
+    scroll.AutomaticCanvasSize = Enum.AutomaticSize.Y
+    scroll.ZIndex = 52
+    scroll.Parent = panel
+    local sl = Instance.new("UIListLayout")
+    sl.SortOrder = Enum.SortOrder.LayoutOrder
+    sl.Padding = UDim.new(0, 3)
+    sl.Parent = scroll
+
+    local options = {}
+    local function rebuild(filter)
+        for _, c in ipairs(scroll:GetChildren()) do
+            if c:IsA("TextButton") then c:Destroy() end
+        end
+        local filterL = string.lower(filter or "")
+        for i, opt in ipairs(options) do
+            if filterL == "" or string.find(string.lower(opt), filterL, 1, true) then
+                local b = Instance.new("TextButton")
+                b.Size = UDim2.new(1, -6, 0, 30)
+                b.BackgroundColor3 = Color3.fromRGB(40, 40, 55)
+                b.Text = opt
+                b.TextColor3 = Color3.fromRGB(230, 230, 255)
+                b.Font = Enum.Font.GothamMedium
+                b.TextSize = 12
+                b.TextXAlignment = Enum.TextXAlignment.Left
+                b.LayoutOrder = i
+                b.ZIndex = 53
+                b.Parent = scroll
+                Instance.new("UICorner", b).CornerRadius = UDim.new(0, 5)
+                b.MouseEnter:Connect(function() b.BackgroundColor3 = Color3.fromRGB(70, 60, 110) end)
+                b.MouseLeave:Connect(function() b.BackgroundColor3 = Color3.fromRGB(40, 40, 55) end)
+                b.MouseButton1Click:Connect(function()
+                    if onPick then onPick(opt) end
+                    overlay:Destroy()
+                end)
+            end
+        end
+    end
+
+    options = getOptions() or {}
+    rebuild("")
+    searchBox:GetPropertyChangedSignal("Text"):Connect(function() rebuild(searchBox.Text) end)
+    closeBtn.MouseButton1Click:Connect(function() overlay:Destroy() end)
+    overlay.MouseButton1Click:Connect(function(input)
+        if input.Target == overlay then overlay:Destroy() end
+    end)
+
+    -- Возвращаем функцию обновления options (на случай если данные обновились)
+    return function(newOptions)
+        options = newOptions or {}
+        rebuild(searchBox.Text or "")
+    end
+end
+
+-- ============ INPUT + SELECTOR КОМБО ============
+-- Возвращает: textbox, triggerBtn, setOptionsFn
+local function createInputWithSelector(parent, text, pos, width, placeholder, getOptionsFn, title)
     local box = Instance.new("TextBox")
-    box.Size = size or UDim2.new(0, 140, 0, 28)
-    box.Position = pos or UDim2.new(0, 15, 0, 35)
+    box.Size = UDim2.new(0, width - 32, 0, 28)
+    box.Position = pos
     box.BackgroundColor3 = Color3.fromRGB(25, 25, 35)
     box.Text = text or ""
     box.PlaceholderText = placeholder or ""
@@ -295,21 +423,26 @@ local function createTextbox(parent, text, pos, size, placeholder)
     box.Parent = parent
     Instance.new("UICorner", box).CornerRadius = UDim.new(0, 6)
     Instance.new("UIStroke", box).Color = Color3.fromRGB(80, 80, 110)
-    return box
-end
 
-local function createLabel(parent, text, pos, size, color, size_)
-    local lbl = Instance.new("TextLabel")
-    lbl.Size = size or UDim2.new(1, -20, 0, 16)
-    lbl.Position = pos or UDim2.new(0, 15, 0, 30)
-    lbl.BackgroundTransparency = 1
-    lbl.Text = text
-    lbl.TextColor3 = color or Color3.fromRGB(200, 200, 255)
-    lbl.Font = Enum.Font.GothamMedium
-    lbl.TextSize = size_ or 11
-    lbl.TextXAlignment = Enum.TextXAlignment.Left
-    lbl.Parent = parent
-    return lbl
+    local arrow = Instance.new("TextButton")
+    arrow.Size = UDim2.new(0, 28, 0, 28)
+    arrow.Position = UDim2.new(0, pos.X.Offset + width - 30, 0, pos.Y.Offset)
+    arrow.BackgroundColor3 = Color3.fromRGB(70, 60, 110)
+    arrow.Text = "▼"
+    arrow.TextColor3 = Color3.fromRGB(255, 255, 255)
+    arrow.Font = Enum.Font.GothamBold
+    arrow.TextSize = 12
+    arrow.Parent = parent
+    Instance.new("UICorner", arrow).CornerRadius = UDim.new(0, 6)
+
+    arrow.MouseButton1Click:Connect(function()
+        createSelector(getOptionsFn, function(picked)
+            box.Text = picked
+            box:GetPropertyChangedSignal("Text")  -- trigger FocusLost
+        end, title)
+    end)
+
+    return box, arrow
 end
 
 addTabButton("Farm")
@@ -320,6 +453,38 @@ addTabButton("Codes")
 addTabButton("Equip")
 addTabButton("Data")
 addTabButton("Settings")
+
+-- ============ OPTION LISTS ============
+local CRATE_OPTIONS = {"GoldCrate", "CasinoCrate", "SilverCrate", "BronzeCrate", "EventCrate", "BasicCrate"}
+local SHOP_OPTIONS  = {"CursedScroll", "CursedCrystal", "CasinoCrate"}
+local ANN_OPTIONS   = {"AnniversaryCrystals", "AnniversaryScroll"}
+
+local function getTowerNameOptions()
+    local set = {}
+    if CachedData and CachedData.Towers then
+        for _, t in pairs(CachedData.Towers) do
+            if t.Name and t.Name ~= "BasicSorcerer" then set[t.Name] = true end
+        end
+    end
+    local list = {}
+    for n in pairs(set) do table.insert(list, n) end
+    table.sort(list)
+    return list
+end
+
+local function getTowerUuidOptions()
+    -- "Name (uuid)" формат для читаемости
+    local list = {}
+    if CachedData and CachedData.Towers then
+        for uuid, t in pairs(CachedData.Towers) do
+            if t.Name and t.Name ~= "BasicSorcerer" then
+                table.insert(list, t.Name .. " | " .. uuid)
+            end
+        end
+    end
+    table.sort(list)
+    return list
+end
 
 -- ============ FARM TAB ============
 local farmPage = Tabs["Farm"]
@@ -336,16 +501,17 @@ pinataBtn.MouseButton1Click:Connect(function()
     saveSettings()
 end)
 
-local claimCard = createCard(farmPage, "Забрать всё (по данным — только неполученное)", 95)
+local claimCard = createCard(farmPage, "Забрать всё (data-driven)", 95)
 local claimBtn = createBtn(claimCard, "Забрать всё", UDim2.new(0, 15, 0, 35), UDim2.new(0, 200, 0, 28))
 local claimStatus = createLabel(claimCard, "", UDim2.new(0, 15, 0, 68), UDim2.new(1, -30, 0, 20), Color3.fromRGB(180, 255, 180))
 
-local summonCard = createCard(farmPage, "Призыв крэйтов (Summon)", 105)
-local crateBox = createTextbox(summonCard, Settings.CrateType, UDim2.new(0, 15, 0, 35), UDim2.new(0, 140, 0, 28), "CrateType")
+local summonCard = createCard(farmPage, "Призыв крэйтов", 105)
+local crateBox, _ = createInputWithSelector(summonCard, Settings.CrateType,
+    UDim2.new(0, 15, 0, 35), 160, "CrateType", function() return CRATE_OPTIONS end, "Выбор крэйта")
 crateBox.FocusLost:Connect(function() Settings.CrateType = crateBox.Text; saveSettings() end)
-local summon1Btn = createBtn(summonCard, "x1", UDim2.new(0, 165, 0, 35), UDim2.new(0, 55, 0, 28))
-local summon10Btn = createBtn(summonCard, "x10", UDim2.new(0, 230, 0, 35), UDim2.new(0, 55, 0, 28))
-local summonAllBtn = createBtn(summonCard, "ALL", UDim2.new(0, 295, 0, 35), UDim2.new(0, 60, 0, 28))
+local summon1Btn = createBtn(summonCard, "x1", UDim2.new(0, 185, 0, 35), UDim2.new(0, 55, 0, 28))
+local summon10Btn = createBtn(summonCard, "x10", UDim2.new(0, 245, 0, 35), UDim2.new(0, 55, 0, 28))
+local summonAllBtn = createBtn(summonCard, "ALL", UDim2.new(0, 305, 0, 35), UDim2.new(0, 60, 0, 28))
 local summonStatus = createLabel(summonCard, "", UDim2.new(0, 15, 0, 68), UDim2.new(1, -30, 0, 20), Color3.fromRGB(180, 255, 180))
 
 local pinataSummonCard = createCard(farmPage, "Призыв пиньят", 70)
@@ -355,7 +521,6 @@ local pinataSAll = createBtn(pinataSummonCard, "Все", UDim2.new(0, 145, 0, 35
 
 -- ============ MAP TAB ============
 local mapPage = Tabs["Map"]
-
 local modeCard = createCard(mapPage, "Быстрый телепорт", 110)
 local disBtn = createBtn(modeCard, "Disaster", UDim2.new(0, 15, 0, 35), UDim2.new(0, 100, 0, 28))
 local cullingBtn = createBtn(modeCard, "Culling", UDim2.new(0, 125, 0, 35), UDim2.new(0, 100, 0, 28))
@@ -391,41 +556,60 @@ local leaveBtn = createBtn(exitCard, "В лобби (Leave)", UDim2.new(0, 15, 0
 -- ============ SHOP TAB ============
 local shopPage = Tabs["Shop"]
 
-local traitShopCard = createCard(shopPage, "Trait Shop (CursedScroll / CursedCrystal / CasinoCrate)", 95)
-local shopItemBox = createTextbox(traitShopCard, Settings.ShopItem, UDim2.new(0, 15, 0, 35), UDim2.new(0, 160, 0, 28), "ItemName")
+local traitShopCard = createCard(shopPage, "Trait Shop", 95)
+local shopItemBox = createInputWithSelector(traitShopCard, Settings.ShopItem,
+    UDim2.new(0, 15, 0, 35), 200, "ItemName", function() return SHOP_OPTIONS end, "Trait Shop Items")
 shopItemBox.FocusLost:Connect(function() Settings.ShopItem = shopItemBox.Text; saveSettings() end)
-local buyTraitBtn = createBtn(traitShopCard, "Buy", UDim2.new(0, 185, 0, 35), UDim2.new(0, 70, 0, 28))
+local buyTraitBtn = createBtn(traitShopCard, "Buy", UDim2.new(0, 225, 0, 35), UDim2.new(0, 70, 0, 28))
 local shopStatus = createLabel(traitShopCard, "CursedScroll / CursedCrystal / CasinoCrate", UDim2.new(0, 15, 0, 68), UDim2.new(1, -30, 0, 20))
 
-local annShopCard = createCard(shopPage, "Anniversary Shop (item, qty)", 105)
-local annItemBox = createTextbox(annShopCard, Settings.AnnShopItem, UDim2.new(0, 15, 0, 35), UDim2.new(0, 160, 0, 28), "AnniversaryCrystals")
+local annShopCard = createCard(shopPage, "Anniversary Shop", 105)
+local annItemBox = createInputWithSelector(annShopCard, Settings.AnnShopItem,
+    UDim2.new(0, 15, 0, 35), 200, "AnniversaryCrystals", function() return ANN_OPTIONS end, "Anniversary Shop")
 annItemBox.FocusLost:Connect(function() Settings.AnnShopItem = annItemBox.Text; saveSettings() end)
-local annQtyBox = createTextbox(annShopCard, tostring(Settings.AnnShopQty), UDim2.new(0, 185, 0, 35), UDim2.new(0, 50, 0, 28), "qty")
-annQtyBox.FocusLost:Connect(function()
-    Settings.AnnShopQty = tonumber(annQtyBox.Text) or 1
-    saveSettings()
+local annQtyBox = createBtn(annShopCard, "x" .. tostring(Settings.AnnShopQty), UDim2.new(0, 225, 0, 35), UDim2.new(0, 55, 0, 28))
+annQtyBox.MouseButton1Click:Connect(function()
+    local opts = {"1","5","10","25","50","100","250","500"}
+    createSelector(function() return opts end, function(picked)
+        Settings.AnnShopQty = tonumber(picked) or 1
+        annQtyBox.Text = "x" .. tostring(Settings.AnnShopQty)
+        saveSettings()
+    end, "Количество")
 end)
-local buyAnnBtn = createBtn(annShopCard, "Buy", UDim2.new(0, 245, 0, 35), UDim2.new(0, 70, 0, 28))
+local buyAnnBtn = createBtn(annShopCard, "Buy", UDim2.new(0, 285, 0, 35), UDim2.new(0, 70, 0, 28))
 local annStatus = createLabel(annShopCard, "Например: AnniversaryCrystals, 1", UDim2.new(0, 15, 0, 68), UDim2.new(1, -30, 0, 20))
 
 -- ============ ROLL TAB ============
 local rollPage = Tabs["Roll"]
 
-local rollCard = createCard(rollPage, "Auto-Roll Trait", 200)
-createLabel(rollCard, "Tower name (для автопоиска UUID):", UDim2.new(0, 15, 0, 30), UDim2.new(1, -30, 0, 16))
-local rollNameBox = createTextbox(rollCard, "", UDim2.new(0, 15, 0, 48), UDim2.new(0, 220, 0, 28), "Например: RedScarfSorcererAwk")
-local findUuidBtn = createBtn(rollCard, "Найти UUID", UDim2.new(0, 245, 0, 48), UDim2.new(0, 100, 0, 28))
+local rollCard = createCard(rollPage, "Auto-Roll Trait", 240)
+createLabel(rollCard, "Tower name (▼ = выбор из твоих башен):", UDim2.new(0, 15, 0, 30), UDim2.new(1, -30, 0, 16))
+local rollNameBox = createInputWithSelector(rollCard, "",
+    UDim2.new(0, 15, 0, 48), 200, "Например: RedScarfSorcererAwk",
+    function() return getTowerNameOptions() end, "Выбор башни")
+local findUuidBtn = createBtn(rollCard, "Найти UUID", UDim2.new(0, 225, 0, 48), UDim2.new(0, 100, 0, 28))
 
-createLabel(rollCard, "Tower UUID:", UDim2.new(0, 15, 0, 82), UDim2.new(1, -30, 0, 16))
-local uuidBox = createTextbox(rollCard, Settings.RollUUID, UDim2.new(0, 15, 0, 100), UDim2.new(1, -30, 0, 28), "xxxxxxxx-xxxx-xxxx-xxxx-xxxxxxxxxxxx")
-uuidBox.FocusLost:Connect(function() Settings.RollUUID = uuidBox.Text; saveSettings() end)
+createLabel(rollCard, "Tower UUID (▼ = выбор по UUID):", UDim2.new(0, 15, 0, 82), UDim2.new(1, -30, 0, 16))
+local uuidBox = createInputWithSelector(rollCard, Settings.RollUUID,
+    UDim2.new(0, 15, 0, 100), 330, "xxxxxxxx-xxxx-xxxx-xxxx-xxxxxxxxxxxx",
+    function() return getTowerUuidOptions() end, "UUID → нажми чтобы вставить")
+uuidBox.FocusLost:Connect(function()
+    -- Если выбрали "Name | uuid" — берём только uuid
+    local text = uuidBox.Text
+    local uuidOnly = text:match("|%s*([%w%-]+)$")
+    if uuidOnly then uuidBox.Text = uuidOnly; text = uuidOnly end
+    Settings.RollUUID = text
+    saveSettings()
+end)
 
 createLabel(rollCard, "Target trait (стоп когда выпадет):", UDim2.new(0, 15, 0, 132), UDim2.new(1, -30, 0, 16))
-local targetBox = createTextbox(rollCard, Settings.RollTarget, UDim2.new(0, 15, 0, 150), UDim2.new(0, 200, 0, 28), "Mythic / Divine / Haste3")
+local targetBox = createInputWithSelector(rollCard, Settings.RollTarget,
+    UDim2.new(0, 15, 0, 150), 200, "Mythic / Divine / Haste3",
+    function() return {"Haste1","Haste2","Haste3","Efficiency","Power","Divine","Mythic","Legendary","Epic","Rare"} end, "Target Trait")
 targetBox.FocusLost:Connect(function() Settings.RollTarget = targetBox.Text; saveSettings() end)
 
-local roll1Btn = createBtn(rollCard, "Roll x1", UDim2.new(0, 15, 0, 187), UDim2.new(0, 80, 0, 28))
-local rollLoopBtn = createBtn(rollCard, "LOOP: OFF", UDim2.new(0, 105, 0, 187), UDim2.new(0, 110, 0, 28))
+local roll1Btn = createBtn(rollCard, "Roll x1", UDim2.new(0, 15, 0, 190), UDim2.new(0, 80, 0, 28))
+local rollLoopBtn = createBtn(rollCard, "LOOP: OFF", UDim2.new(0, 105, 0, 190), UDim2.new(0, 110, 0, 28))
 rollLoopBtn.BackgroundColor3 = Color3.fromRGB(150, 50, 50)
 
 local rollLogCard = createCard(rollPage, "Лог роллов", 150)
@@ -444,8 +628,7 @@ rollLog.Parent = rollLogCard
 
 -- ============ CODES TAB ============
 local codesPage = Tabs["Codes"]
-
-local codesCard = createCard(codesPage, "Коды (из GetAllData)", 150)
+local codesCard = createCard(codesPage, "Коды", 150)
 local codesCountLabel = createLabel(codesCard, "Нажми 'Обновить'", UDim2.new(0, 15, 0, 30), UDim2.new(1, -30, 0, 16))
 local refreshCodesBtn = createBtn(codesCard, "Обновить данные", UDim2.new(0, 15, 0, 52), UDim2.new(0, 160, 0, 28))
 local redeemAllBtn = createBtn(codesCard, "Активировать все", UDim2.new(0, 185, 0, 52), UDim2.new(0, 180, 0, 28))
@@ -467,8 +650,7 @@ codesLog.Parent = codesLogCard
 
 -- ============ EQUIP TAB ============
 local equipPage = Tabs["Equip"]
-
-local equipCard = createCard(equipPage, "Auto-Equip башен", 120)
+local equipCard = createCard(equipPage, "Auto-Equip", 120)
 local refreshEquipBtn = createBtn(equipCard, "Обновить данные", UDim2.new(0, 15, 0, 35), UDim2.new(0, 160, 0, 28))
 local autoEquipBtn = createBtn(equipCard, "Авто-надеть лучшее", UDim2.new(0, 185, 0, 35), UDim2.new(0, 180, 0, 28))
 autoEquipBtn.BackgroundColor3 = Color3.fromRGB(40, 150, 60)
@@ -489,41 +671,138 @@ tl.SortOrder = Enum.SortOrder.LayoutOrder
 tl.Padding = UDim.new(0, 3)
 tl.Parent = towersList
 
--- ============ DATA TAB ============
+-- ============ DATA TAB (CHUNKED COPY) ============
 local dataPage = Tabs["Data"]
-local dataCard = createCard(dataPage, "Данные игрока", 130)
-local dumpBtn = createBtn(dataCard, "Get Data → буфер", UDim2.new(0, 15, 0, 35), UDim2.new(0, 200, 0, 28))
-local dumpStatus = createLabel(dataCard, "", UDim2.new(0, 15, 0, 68), UDim2.new(1, -30, 0, 40))
-dumpStatus.TextWrapped = true
-dumpStatus.TextYAlignment = Enum.TextYAlignment.Top
+
+local dataCard = createCard(dataPage, "Копирование данных (по секциям)", 200)
+local refreshDataBtn = createBtn(dataCard, "Обновить", UDim2.new(0, 15, 0, 35), UDim2.new(0, 100, 0, 28))
+local copyAllBtn = createBtn(dataCard, "Всё (JSON)", UDim2.new(0, 125, 0, 35), UDim2.new(0, 130, 0, 28))
+local dataInfoLabel = createLabel(dataCard, "Нажми Обновить", UDim2.new(0, 15, 0, 68), UDim2.new(1, -30, 0, 16))
+
+local sections = {
+    {name = "Codes",       get = function() return CachedData and CachedData.Codes or {} end},
+    {name = "Towers",      get = function() return CachedData and CachedData.Towers or {} end},
+    {name = "Battlepass",  get = function() return CachedData and CachedData.Battlepass or {} end},
+    {name = "Quests",      get = function() return CachedData and CachedData.Quests or {} end},
+    {name = "Anniversary", get = function() return CachedData and CachedData.Anniversary or {} end},
+    {name = "Inventory",   get = function() return CachedData and CachedData.Inventory or {} end},
+    {name = "DisasterIslands", get = function() return CachedData and CachedData.DisasterIslands or {} end},
+}
+local sectionBtns = {}
+for i, sec in ipairs(sections) do
+    local col = (i - 1) % 2
+    local row = math.floor((i - 1) / 2)
+    local b = createBtn(dataCard, sec.name, UDim2.new(0, 15 + col * 195, 0, 90 + row * 32), UDim2.new(0, 185, 0, 28))
+    sectionBtns[sec.name] = b
+    b.MouseButton1Click:Connect(function()
+        if not CachedData then
+            dataInfoLabel.Text = "Сначала нажми Обновить"
+            return
+        end
+        local json = HttpService:JSONEncode(sec.get())
+        pcall(setclipboard, json)
+        dataInfoLabel.Text = ("✓ %s: %d символов"):format(sec.name, #json)
+    end)
+end
+
+-- Chunked copy для "всё"
+local chunksCard = createCard(dataPage, "Копирование частями (если буфер обрезает)", 180)
+local chunkInfoLabel = createLabel(chunksCard, "Сначала нажми 'Всё (JSON)' или 'Обновить'", UDim2.new(0, 15, 0, 30), UDim2.new(1, -30, 0, 16))
+local chunkButtonsFrame = Instance.new("Frame")
+chunkButtonsFrame.Size = UDim2.new(1, -30, 1, -55)
+chunkButtonsFrame.Position = UDim2.new(0, 15, 0, 50)
+chunkButtonsFrame.BackgroundTransparency = 1
+chunkButtonsFrame.Parent = chunksCard
+local chunkLayout = Instance.new("UIListLayout")
+chunkLayout.SortOrder = Enum.SortOrder.LayoutOrder
+chunkLayout.Padding = UDim.new(0, 3)
+chunkLayout.Parent = chunkButtonsFrame
+
+local function buildChunks()
+    for _, c in ipairs(chunkButtonsFrame:GetChildren()) do
+        if c:IsA("TextButton") then c:Destroy() end
+    end
+    if not CachedData then
+        chunkInfoLabel.Text = "Нет данных"
+        return
+    end
+    local json = HttpService:JSONEncode(CachedData)
+    local totalLen = #json
+    local CHUNK_SIZE = 2500
+    local numChunks = math.ceil(totalLen / CHUNK_SIZE)
+    chunkInfoLabel.Text = ("Всего %d символов → %d частей по %d"):format(totalLen, numChunks, CHUNK_SIZE)
+
+    for i = 1, numChunks do
+        local startPos = (i - 1) * CHUNK_SIZE + 1
+        local endPos = math.min(i * CHUNK_SIZE, totalLen)
+        local chunk = json:sub(startPos, endPos)
+        local b = Instance.new("TextButton")
+        b.Size = UDim2.new(1, 0, 0, 24)
+        b.BackgroundColor3 = Color3.fromRGB(55, 55, 75)
+        b.Text = ("Part %d/%d (%d симв)"):format(i, numChunks, #chunk)
+        b.TextColor3 = Color3.fromRGB(255, 255, 255)
+        b.Font = Enum.Font.GothamMedium
+        b.TextSize = 11
+        b.LayoutOrder = i
+        b.Parent = chunkButtonsFrame
+        Instance.new("UICorner", b).CornerRadius = UDim.new(0, 4)
+        b.MouseButton1Click:Connect(function()
+            pcall(setclipboard, chunk)
+            b.BackgroundColor3 = Color3.fromRGB(40, 150, 60)
+            task.delay(1, function()
+                b.BackgroundColor3 = Color3.fromRGB(55, 55, 75)
+            end)
+        end)
+    end
+end
+
+refreshDataBtn.MouseButton1Click:Connect(function()
+    dataInfoLabel.Text = "Загружаю..."
+    task.spawn(function()
+        if refreshData() then
+            dataInfoLabel.Text = ("Данные обновлены. Towers: %d, Codes: %d"):format(
+                CachedData.Towers and (function() local n=0; for _ in pairs(CachedData.Towers) do n=n+1 end; return n end)() or 0,
+                CachedData.Codes and (function() local n=0; for _ in pairs(CachedData.Codes) do n=n+1 end; return n end)() or 0
+            )
+            buildChunks()
+            updateCodesDisplay()
+            renderTowersList()
+        else
+            dataInfoLabel.Text = "Не удалось получить данные"
+        end
+    end)
+end)
+
+copyAllBtn.MouseButton1Click:Connect(function()
+    if not CachedData then
+        dataInfoLabel.Text = "Сначала Обновить"
+        return
+    end
+    local json = HttpService:JSONEncode(CachedData)
+    pcall(setclipboard, json)
+    dataInfoLabel.Text = ("✓ Всё: %d символов (может обрезаться в буфере!)"):format(#json)
+    buildChunks()
+end)
 
 -- ============ SETTINGS TAB ============
 local settingsPage = Tabs["Settings"]
-local scaleCard = createCard(settingsPage, "Масштаб интерфейса", 80)
-local scaleLabel = Instance.new("TextLabel")
-scaleLabel.Size = UDim2.new(0, 50, 0, 20)
-scaleLabel.Position = UDim2.new(1, -70, 0, 35)
-scaleLabel.BackgroundTransparency = 1
-scaleLabel.Text = tostring(math.floor(Settings.Scale * 100)) .. "%"
-scaleLabel.TextColor3 = Color3.fromRGB(200, 200, 255)
-scaleLabel.Font = Enum.Font.GothamBold
-scaleLabel.TextSize = 14
-scaleLabel.Parent = scaleCard
+local scaleCard = createCard(settingsPage, "Масштаб", 80)
+local scaleLabel = createLabel(scaleCard, tostring(math.floor(Settings.Scale * 100)) .. "%", UDim2.new(1, -70, 0, 35), UDim2.new(0, 50, 0, 20), Color3.fromRGB(200, 200, 255), 14)
 local minusBtn = createBtn(scaleCard, "-", UDim2.new(0, 15, 0, 35), UDim2.new(0, 35, 0, 28))
 local plusBtn = createBtn(scaleCard, "+", UDim2.new(0, 60, 0, 35), UDim2.new(0, 35, 0, 28))
 local function updateScale()
     scaleLabel.Text = tostring(math.floor(Settings.Scale * 100)) .. "%"
-    MainFrame.Size = UDim2.new(0, 540 * Settings.Scale, 0, 420 * Settings.Scale)
+    MainFrame.Size = UDim2.new(0, 540 * Settings.Scale, 0, 440 * Settings.Scale)
     saveSettings()
 end
 minusBtn.MouseButton1Click:Connect(function() if Settings.Scale > 0.6 then Settings.Scale = Settings.Scale - 0.1; updateScale() end end)
 plusBtn.MouseButton1Click:Connect(function() if Settings.Scale < 1.5 then Settings.Scale = Settings.Scale + 0.1; updateScale() end end)
 
 -- ============================================================
--- =================== ЛОГИКА =================================
+-- ==================== ЛОГИКА =================================
 -- ============================================================
 
--- ============ TELEPORT / PORTALS ============
+-- Portal / Piniata
 local function teleportTo(pos)
     local char = LocalPlayer.Character
     if char and char:FindFirstChild("HumanoidRootPart") then
@@ -591,7 +870,7 @@ task.spawn(function()
     end
 end)
 
--- ============ AUTO-RESTART ============
+-- Auto-Restart
 local function setupCharacter(char)
     local hum = char:WaitForChild("Humanoid", 5)
     if hum then
@@ -610,7 +889,7 @@ end
 if LocalPlayer.Character then setupCharacter(LocalPlayer.Character) end
 LocalPlayer.CharacterAdded:Connect(setupCharacter)
 
--- ============ MAP TP ============
+-- Map TP
 local function tpToMode(entryName)
     local entry = Workspace:FindFirstChild(entryName)
     if entry then
@@ -622,7 +901,7 @@ disBtn.MouseButton1Click:Connect(function() tpToMode("DisasterEntry") end)
 cullingBtn.MouseButton1Click:Connect(function() tpToMode("CullingEntry") end)
 endlessBtn.MouseButton1Click:Connect(function() tpToMode("EndlessGauntlet") end)
 
--- ============ AUTO-START ============
+-- Auto-Start
 local lastStartFire = 0
 task.spawn(function()
     while task.wait(2) do
@@ -645,14 +924,12 @@ leaveBtn.MouseButton1Click:Connect(function()
     end
 end)
 
--- ============ CLAIM ALL (DATA-DRIVEN) ============
+-- Claim All
 local function claimAll()
     if not CachedData then refreshData() end
-    if not CachedData then return 0, "нет данных" end
-
+    if not CachedData then return 0 end
     local fired = 0
 
-    -- Playtime gifts: индексы где ClaimedGifts[i] == false
     if R.ClaimGift then
         local pg = CachedData.PlaytimeGifts
         if pg and type(pg.ClaimedGifts) == "table" then
@@ -664,67 +941,23 @@ local function claimAll()
                 end
             end
         end
-        -- Плюс старый range 1..20 (fallback для anniversary)
         for i = 1, 20 do
             pcall(function() R.ClaimGift:InvokeServer(i) end)
             task.wait(0.03)
         end
     end
 
-    -- Daily rewards (Anniversary)
     if R.ClaimDaily then
         pcall(function() R.ClaimDaily:FireServer() end)
         fired = fired + 1
-        task.wait(0.1)
     end
 
-    -- Battlepass: только unclaimed
-    if R.ClaimBattlepass then
-        if type(CachedData.Battlepass) == "table" then
-            for season, sdata in pairs(CachedData.Battlepass) do
-                if type(sdata) == "table" and type(sdata.Normal) == "table" then
-                    for lvl, claimed in ipairs(sdata.Normal) do
-                        if not claimed then
-                            pcall(function() R.ClaimBattlepass:FireServer(season, "Normal", lvl) end)
-                            fired = fired + 1
-                            task.wait(0.03)
-                        end
-                    end
-                    -- Premium только если куплен
-                    if sdata.HasPremium and type(sdata.Premium) == "table" then
-                        for lvl, claimed in ipairs(sdata.Premium) do
-                            if not claimed then
-                                pcall(function() R.ClaimBattlepass:FireServer(season, "Premium", lvl) end)
-                                fired = fired + 1
-                                task.wait(0.03)
-                            end
-                        end
-                    end
-                end
-            end
-        end
-    end
-
-    -- Tutorial (disaster questline и т.д.)
-    if R.ClaimTutorial then
-        for i = 1, 20 do
-            pcall(function() R.ClaimTutorial:FireServer(i) end)
-            task.wait(0.03)
-        end
-    end
-
-    -- Quests: все категории
-    if R.ClaimQuest then
-        local categories = {"Daily", "Weekly", "Summer", "Christmas25", "Casino", "Xmass", "Anniversary", "Hakari", "Sukuna", "Halloween"}
-        for _, cat in ipairs(categories) do
-            -- Сначала AllQuests
-            pcall(function() R.ClaimQuest:FireServer(cat, "AllQuests") end)
-            task.wait(0.05)
-            -- Потом individual
-            if type(CachedData.Quests) == "table" and type(CachedData.Quests[cat]) == "table" then
-                for questName, qdata in pairs(CachedData.Quests[cat]) do
-                    if type(qdata) == "table" and qdata.Claimed == false then
-                        pcall(function() R.ClaimQuest:FireServer(cat, questName) end)
+    if R.ClaimBattlepass and type(CachedData.Battlepass) == "table" then
+        for season, sdata in pairs(CachedData.Battlepass) do
+            if type(sdata) == "table" and type(sdata.Normal) == "table" then
+                for lvl, claimed in ipairs(sdata.Normal) do
+                    if not claimed then
+                        pcall(function() R.ClaimBattlepass:FireServer(season, "Normal", lvl) end)
                         fired = fired + 1
                         task.wait(0.03)
                     end
@@ -733,52 +966,61 @@ local function claimAll()
         end
     end
 
+    if R.ClaimTutorial then
+        for i = 1, 20 do
+            pcall(function() R.ClaimTutorial:FireServer(i) end)
+            task.wait(0.03)
+        end
+    end
+
+    if R.ClaimQuest then
+        local categories = {"Daily","Weekly","Summer","Christmas25","Casino","Xmass","Anniversary","Hakari","Sukuna","Halloween"}
+        for _, cat in ipairs(categories) do
+            pcall(function() R.ClaimQuest:FireServer(cat, "AllQuests") end)
+            task.wait(0.05)
+            if type(CachedData.Quests) == "table" and type(CachedData.Quests[cat]) == "table" then
+                for qn, qd in pairs(CachedData.Quests[cat]) do
+                    if type(qd) == "table" and qd.Claimed == false then
+                        pcall(function() R.ClaimQuest:FireServer(cat, qn) end)
+                        fired = fired + 1
+                        task.wait(0.03)
+                    end
+                end
+            end
+        end
+    end
     return fired
 end
 
 claimBtn.MouseButton1Click:Connect(function()
     claimBtn.Text = "Работаю..."
     claimBtn.BackgroundColor3 = Color3.fromRGB(150, 100, 40)
-    claimStatus.Text = "Обновляю данные..."
+    claimStatus.Text = "Загружаю..."
     task.spawn(function()
-        if refreshData() then
-            claimStatus.Text = "Данные обновлены, шлю запросы..."
-        else
-            claimStatus.Text = "Не удалось получить данные, всё равно пробую..."
-        end
+        refreshData()
+        claimStatus.Text = "Шлю запросы..."
         local n = claimAll()
-        claimStatus.Text = ("Отправлено %d запросов"):format(n)
+        claimStatus.Text = ("Отправлено %d"):format(n)
         claimBtn.Text = "Забрать всё"
         claimBtn.BackgroundColor3 = Color3.fromRGB(55, 55, 75)
     end)
 end)
 
--- ============ SUMMON ============
+-- Summon
 local function summonCrates(qty)
-    if not R.Summon then
-        summonStatus.Text = "Summon remote не найден"
-        return
-    end
+    if not R.Summon then summonStatus.Text = "Summon не найден"; return end
     local ok = pcall(function() R.Summon:InvokeServer(Settings.CrateType, qty) end)
-    if ok then
-        summonStatus.Text = ("Summon('%s', %d) ✓"):format(Settings.CrateType, qty)
-    else
-        summonStatus.Text = "Ошибка призыва"
-    end
+    summonStatus.Text = ok and ("Summon('%s', %d) ✓"):format(Settings.CrateType, qty) or "Ошибка"
 end
-
 summon1Btn.MouseButton1Click:Connect(function() summonCrates(1) end)
 summon10Btn.MouseButton1Click:Connect(function() summonCrates(10) end)
 summonAllBtn.MouseButton1Click:Connect(function()
     task.spawn(function()
-        summonStatus.Text = "Суммоню 50 подряд..."
         for i = 1, 50 do
-            if R.Summon then
-                pcall(function() R.Summon:InvokeServer(Settings.CrateType, 1) end)
-            end
+            if R.Summon then pcall(function() R.Summon:InvokeServer(Settings.CrateType, 1) end) end
             task.wait(0.1)
         end
-        summonStatus.Text = "Готово (50)"
+        summonStatus.Text = "Готово 50"
     end)
 end)
 
@@ -797,23 +1039,21 @@ pinataSAll.MouseButton1Click:Connect(function()
     end)
 end)
 
--- ============ SHOP BUY ============
+-- Shop
 buyTraitBtn.MouseButton1Click:Connect(function()
     if not R.BuyTraitItem then return end
     pcall(function() R.BuyTraitItem:FireServer(Settings.ShopItem) end)
     shopStatus.Text = ("BuyItem('%s') ✓"):format(Settings.ShopItem)
 end)
-
 buyAnnBtn.MouseButton1Click:Connect(function()
     if not R.BuyShopItem then return end
     pcall(function() R.BuyShopItem:FireServer(Settings.AnnShopItem, Settings.AnnShopQty) end)
     annStatus.Text = ("BuyShopItem('%s', %d) ✓"):format(Settings.AnnShopItem, Settings.AnnShopQty)
 end)
 
--- ============ ROLL TRAIT ============
+-- Roll
 local rollActive = false
 local rollCount = 0
-
 local function logRoll(msg)
     rollCount = rollCount + 1
     local line = ("[%d] %s"):format(rollCount, msg)
@@ -830,27 +1070,22 @@ if R.UpdateTrait then
         local args = {...}
         local text = ""
         for _, a in ipairs(args) do
-            if type(a) == "table" then
-                text = text .. " " .. HttpService:JSONEncode(a)
-            else
-                text = text .. " " .. tostring(a)
-            end
+            if type(a) == "table" then text = text .. " " .. HttpService:JSONEncode(a)
+            else text = text .. " " .. tostring(a) end
         end
         logRoll("UPDATE" .. text)
-        if rollActive and Settings.RollTarget ~= "" then
-            if string.find(string.lower(text), string.lower(Settings.RollTarget)) then
-                logRoll("★ TARGET HIT: " .. Settings.RollTarget)
-                rollActive = false
-                rollLoopBtn.Text = "LOOP: OFF"
-                rollLoopBtn.BackgroundColor3 = Color3.fromRGB(150, 50, 50)
-            end
+        if rollActive and Settings.RollTarget ~= "" and string.find(string.lower(text), string.lower(Settings.RollTarget)) then
+            logRoll("★ TARGET HIT: " .. Settings.RollTarget)
+            rollActive = false
+            rollLoopBtn.Text = "LOOP: OFF"
+            rollLoopBtn.BackgroundColor3 = Color3.fromRGB(150, 50, 50)
         end
     end)
 end
 
 local function doRoll()
     if not R.RollTrait or Settings.RollUUID == "" then
-        logRoll("UUID пустой / RollTrait не найден")
+        logRoll("UUID пустой / RollTrait нет")
         return false
     end
     return pcall(function() R.RollTrait:InvokeServer(Settings.RollUUID) end)
@@ -865,117 +1100,85 @@ findUuidBtn.MouseButton1Click:Connect(function()
                 Settings.RollUUID = uuid
                 uuidBox.Text = uuid
                 saveSettings()
-                logRoll("Найден UUID для " .. name .. ": " .. uuid)
+                logRoll("UUID для " .. name .. ": " .. uuid)
                 return
             end
         end
     end
-    logRoll("UUID не найден для: " .. name)
+    logRoll("Не найден: " .. name)
 end)
-
 roll1Btn.MouseButton1Click:Connect(function() doRoll() end)
-
 rollLoopBtn.MouseButton1Click:Connect(function()
     if rollActive then
         rollActive = false
         rollLoopBtn.Text = "LOOP: OFF"
         rollLoopBtn.BackgroundColor3 = Color3.fromRGB(150, 50, 50)
-        logRoll("Остановлено")
+        logRoll("Стоп")
     else
         rollActive = true
         rollLoopBtn.Text = "LOOP: ON"
         rollLoopBtn.BackgroundColor3 = Color3.fromRGB(40, 150, 60)
-        logRoll("Старт (target=" .. (Settings.RollTarget == "" and "нет" or Settings.RollTarget) .. ")")
+        logRoll("Старт target=" .. (Settings.RollTarget == "" and "-" or Settings.RollTarget))
         task.spawn(function()
-            while rollActive do
-                doRoll()
-                task.wait(Settings.RollDelay)
-            end
+            while rollActive do doRoll(); task.wait(Settings.RollDelay) end
         end)
     end
 end)
 
--- ============ CODES ============
+-- Codes
 local function getUnredeemedCodes()
     if not CachedData or not CachedData.Codes then return {} end
     local list = {}
     for code, redeemed in pairs(CachedData.Codes) do
-        if redeemed == false then
-            table.insert(list, code)
-        end
+        if redeemed == false then table.insert(list, code) end
     end
     table.sort(list)
     return list
 end
-
-local function updateCodesDisplay()
+function updateCodesDisplay()
     local codes = getUnredeemedCodes()
-    codesCountLabel.Text = ("Не активировано: %d кодов"):format(#codes)
-    if #codes > 0 then
-        codesStatus.Text = "Пример: " .. codes[1] .. (codes[2] and (", " .. codes[2]) or "")
-    end
+    codesCountLabel.Text = ("Не активировано: %d"):format(#codes)
+    if #codes > 0 then codesStatus.Text = "Пример: " .. codes[1] end
 end
-
 refreshCodesBtn.MouseButton1Click:Connect(function()
     codesStatus.Text = "Обновляю..."
     task.spawn(function()
-        if refreshData() then
-            updateCodesDisplay()
-            codesStatus.Text = "Готово: " .. codesCountLabel.Text
-        else
-            codesStatus.Text = "Не удалось получить данные"
-        end
+        if refreshData() then updateCodesDisplay(); codesStatus.Text = "Готово: " .. codesCountLabel.Text
+        else codesStatus.Text = "Нет данных" end
     end)
 end)
-
 redeemAllBtn.MouseButton1Click:Connect(function()
-    if not R.RedeemCode then
-        codesStatus.Text = "RedeemCode remote не найден"
-        return
-    end
+    if not R.RedeemCode then codesStatus.Text = "RedeemCode не найден"; return end
     if not CachedData then refreshData() end
     local codes = getUnredeemedCodes()
-    if #codes == 0 then
-        codesStatus.Text = "Нет кодов для активации"
-        return
-    end
+    if #codes == 0 then codesStatus.Text = "Нет кодов"; return end
     redeemAllBtn.Text = "Работаю..."
-    codesStatus.Text = ("Активирую %d кодов..."):format(#codes)
-    local log = {}
+    codesStatus.Text = ("Активирую %d..."):format(#codes)
     task.spawn(function()
-        local successCount = 0
+        local log = {}
+        local ok_count = 0
         for _, code in ipairs(codes) do
             local ok, res = pcall(function() return R.RedeemCode:InvokeServer(code) end)
-            if ok then
-                successCount = successCount + 1
-                table.insert(log, "✓ " .. code .. " → " .. tostring(res))
-            else
-                table.insert(log, "✗ " .. code)
-            end
-            -- показываем последние 10
+            if ok then ok_count = ok_count + 1; table.insert(log, "✓ " .. code .. " → " .. tostring(res))
+            else table.insert(log, "✗ " .. code) end
             local show = {}
-            for i = math.max(1, #log - 9), #log do
-                table.insert(show, log[i])
-            end
+            for i = math.max(1, #log - 9), #log do table.insert(show, log[i]) end
             codesLog.Text = table.concat(show, "\n")
             task.wait(0.4)
         end
-        codesStatus.Text = ("Готово. Попыток: %d"):format(successCount)
+        codesStatus.Text = ("Готово: %d"):format(ok_count)
         codesLog.Text = table.concat(log, "\n")
         redeemAllBtn.Text = "Активировать все"
         task.wait(2)
-        refreshData()
-        updateCodesDisplay()
+        refreshData(); updateCodesDisplay()
     end)
 end)
 
--- ============ EQUIP ============
+-- Equip
 local TOWER_PRIORITY = {
     "Sukuna", "Gojo", "Megumi", "Toji", "Mahito", "Yuta",
-    "RedScarfSorcererAwk", "SukunaAwk",
-    "SorcererAgent", "FingerBearer",
-    "RedScarfSorcerer", "KatanaSorcerer", "BowSorcerer", "PartySorcerer",
-    "BasicSorcerer"
+    "RedScarfSorcererAwk", "SukunaAwk", "SorcererAgent", "FingerBearer",
+    "RedScarfSorcerer", "KatanaSorcerer", "BowSorcerer", "PartySorcerer", "BasicSorcerer"
 }
 local function towerRank(name)
     for i, pattern in ipairs(TOWER_PRIORITY) do
@@ -984,31 +1187,29 @@ local function towerRank(name)
     return #TOWER_PRIORITY + 1
 end
 
-local function renderTowersList()
+function renderTowersList()
     for _, child in ipairs(towersList:GetChildren()) do
         if child:IsA("TextButton") or child:IsA("Frame") then child:Destroy() end
     end
     if not CachedData or not CachedData.Towers then
-        equipStatus.Text = "Нет данных (нажми 'Обновить')"
+        equipStatus.Text = "Нет данных"
         return
     end
     local list = {}
     for uuid, t in pairs(CachedData.Towers) do
         if t.UUID and t.Name ~= "BasicSorcerer" then
-            table.insert(list, {UUID = uuid, Name = t.Name, Equipped = t.Equipped, Trait = t.Trait or "", Rank = towerRank(t.Name)})
+            table.insert(list, {UUID=uuid, Name=t.Name, Equipped=t.Equipped, Trait=t.Trait or "", Rank=towerRank(t.Name)})
         end
     end
-    table.sort(list, function(a, b) return a.Rank < b.Rank end)
-
+    table.sort(list, function(a,b) return a.Rank < b.Rank end)
     for i, t in ipairs(list) do
         local row = Instance.new("Frame")
         row.Size = UDim2.new(1, 0, 0, 24)
-        row.BackgroundColor3 = t.Equipped and Color3.fromRGB(40, 100, 50) or Color3.fromRGB(40, 40, 55)
+        row.BackgroundColor3 = t.Equipped and Color3.fromRGB(40,100,50) or Color3.fromRGB(40,40,55)
         row.BorderSizePixel = 0
         row.LayoutOrder = i
         row.Parent = towersList
         Instance.new("UICorner", row).CornerRadius = UDim.new(0, 4)
-
         local lbl = Instance.new("TextLabel")
         lbl.Size = UDim2.new(1, -70, 1, 0)
         lbl.Position = UDim2.new(0, 5, 0, 0)
@@ -1019,27 +1220,21 @@ local function renderTowersList()
         lbl.TextSize = 11
         lbl.TextXAlignment = Enum.TextXAlignment.Left
         lbl.Parent = row
-
         local btn = Instance.new("TextButton")
         btn.Size = UDim2.new(0, 60, 0, 20)
         btn.Position = UDim2.new(1, -65, 0, 2)
-        btn.BackgroundColor3 = t.Equipped and Color3.fromRGB(150, 50, 50) or Color3.fromRGB(40, 150, 60)
+        btn.BackgroundColor3 = t.Equipped and Color3.fromRGB(150,50,50) or Color3.fromRGB(40,150,60)
         btn.Text = t.Equipped and "Снять" or "Надеть"
-        btn.TextColor3 = Color3.fromRGB(255, 255, 255)
+        btn.TextColor3 = Color3.fromRGB(255,255,255)
         btn.Font = Enum.Font.GothamBold
         btn.TextSize = 10
         btn.Parent = row
         Instance.new("UICorner", btn).CornerRadius = UDim.new(0, 4)
-
         btn.MouseButton1Click:Connect(function()
             if t.Equipped then
-                if R.UnequipTower then
-                    pcall(function() R.UnequipTower:FireServer(t.UUID) end)
-                end
+                if R.UnequipTower then pcall(function() R.UnequipTower:FireServer(t.UUID) end) end
             else
-                if R.EquipTower then
-                    pcall(function() R.EquipTower:FireServer(t.UUID) end)
-                end
+                if R.EquipTower then pcall(function() R.EquipTower:FireServer(t.UUID) end) end
             end
             task.wait(0.5)
             if refreshData() then renderTowersList() end
@@ -1051,39 +1246,23 @@ end
 refreshEquipBtn.MouseButton1Click:Connect(function()
     equipStatus.Text = "Обновляю..."
     task.spawn(function()
-        if refreshData() then
-            renderTowersList()
-        else
-            equipStatus.Text = "Не удалось получить данные"
-        end
+        if refreshData() then renderTowersList()
+        else equipStatus.Text = "Нет данных" end
     end)
 end)
-
 autoEquipBtn.MouseButton1Click:Connect(function()
     autoEquipBtn.Text = "Работаю..."
     task.spawn(function()
-        if not refreshData() then
-            equipStatus.Text = "Нет данных"
-            autoEquipBtn.Text = "Авто-надеть лучшее"
-            return
-        end
+        if not refreshData() then autoEquipBtn.Text = "Авто-надеть лучшее"; return end
         local towers = CachedData.Towers
-        if not towers then
-            equipStatus.Text = "Нет башен"
-            autoEquipBtn.Text = "Авто-надеть лучшее"
-            return
-        end
-
-        -- Собираем все
+        if not towers then autoEquipBtn.Text = "Авто-надеть лучшее"; return end
         local list = {}
         for uuid, t in pairs(towers) do
             if t.UUID and t.Name ~= "BasicSorcerer" then
-                table.insert(list, {UUID = uuid, Name = t.Name, Equipped = t.Equipped, Rank = towerRank(t.Name)})
+                table.insert(list, {UUID=uuid, Name=t.Name, Equipped=t.Equipped, Rank=towerRank(t.Name)})
             end
         end
-        table.sort(list, function(a, b) return a.Rank < b.Rank end)
-
-        -- Снимаем все
+        table.sort(list, function(a,b) return a.Rank < b.Rank end)
         equipStatus.Text = "Снимаю..."
         for _, t in ipairs(list) do
             if t.Equipped and R.UnequipTower then
@@ -1091,45 +1270,21 @@ autoEquipBtn.MouseButton1Click:Connect(function()
                 task.wait(0.15)
             end
         end
-
-        -- Надеваем топ 5
         equipStatus.Text = "Надеваю..."
-        local equipped = 0
         for i = 1, math.min(5, #list) do
             if R.EquipTower then
                 pcall(function() R.EquipTower:FireServer(list[i].UUID) end)
-                equipped = equipped + 1
                 task.wait(0.2)
             end
         end
-
-        equipStatus.Text = ("Надето: %d"):format(equipped)
+        equipStatus.Text = ("Надето: %d"):format(math.min(5, #list))
         autoEquipBtn.Text = "Авто-надеть лучшее"
         task.wait(1)
         if refreshData() then renderTowersList() end
     end)
 end)
 
--- ============ DATA DUMP ============
-dumpBtn.MouseButton1Click:Connect(function()
-    dumpBtn.Text = "Читаю..."
-    dumpStatus.Text = ""
-    task.spawn(function()
-        if refreshData() then
-            local json = HttpService:JSONEncode(CachedData)
-            pcall(setclipboard, json)
-            dumpStatus.Text = ("Скопировано (%d символов). Обновлены Codes и Equip."):format(#json)
-            updateCodesDisplay()
-            renderTowersList()
-        else
-            dumpStatus.Text = "Не удалось получить данные"
-        end
-        task.wait(2)
-        dumpBtn.Text = "Get Data → буфер"
-    end)
-end)
-
--- ============ DRAG & HIDE ============
+-- Drag & Hide
 local function makeDraggable(frame, dragFrame)
     local dragging, dragInput, dragStart, startPos
     dragFrame.InputBegan:Connect(function(input)
@@ -1189,4 +1344,4 @@ end)
 
 CloseBtn.MouseButton1Click:Connect(function() ScreenGui:Destroy() end)
 
-print(">>> [Sorcerer Hub v4.6] loaded")
+print(">>> [Sorcerer Hub v4.7] loaded")
