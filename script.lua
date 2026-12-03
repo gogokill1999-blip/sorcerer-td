@@ -1,10 +1,12 @@
 -- ============================================================
--- Sorcerer TD | Premium Hub v5.2 (Smart Rejoin + Portal Hop)
+-- Sorcerer TD | Premium Hub v5.3 (Auto-Play + Smart Lobby Guard)
 -- ============================================================
--- CHANGELOG v5.2:
--- [NEW] Умный реджойн: при малом онлайне сначала ищет портал с людьми (>=5)
--- [NEW] Если порталов нет, делает полный перезаход на новый сервер
--- [FIX] Реджойн не срабатывает, пока мы находимся внутри портала
+-- CHANGELOG v5.3:
+-- [NEW] Авто-выход в лобби после победы/поражения (End Screen Detector)
+-- [NEW] Авто-плей (перезапуск выбранной карты после матча)
+-- [FIX] Авто-пеньята и Авто-реджойн работают ТОЛЬКО в лобби (isInLobby)
+-- [FIX] Оптимизация поиска Start Remote (кеширование, чтобы не крашить Delta)
+-- [FIX] Селекторы (▼) теперь сразу применяют выбранное значение
 -- ============================================================
 
 local Players = game:GetService("Players")
@@ -56,6 +58,7 @@ local R = {
     RedeemCode      = findRemote("RedeemCode", "RemoteFunction"),
     GetAllData      = findRemote("GetAllData", "RemoteFunction"),
     Leave           = getRemote("Remotes", "Leave"),
+    StartWave       = findRemote("Start", "RemoteEvent"), -- Кешируем Remote старта
 }
 
 -- ============ DATA CACHE ============
@@ -79,7 +82,8 @@ local DefaultSettings = {
     CrateType = "GoldCrate", ShopItem = "CursedScroll",
     AnnShopItem = "AnniversaryCrystals", AnnShopQty = 1,
     RollUUID = "", RollTarget = "", RollDelay = 0.5,
-    Scale = 1, PosX = 0.5, PosXOffset = -240, PosY = 0.5, PosYOffset = -160
+    Scale = 1, PosX = 0.5, PosXOffset = -240, PosY = 0.5, PosYOffset = -160,
+    AutoLeaveState = false, AutoPlayState = false, AutoPlayMap = "Disaster" -- НОВЫЕ НАСТРОЙКИ
 }
 local Settings = {}
 for k, v in pairs(DefaultSettings) do Settings[k] = v end
@@ -127,7 +131,7 @@ local Title = Instance.new("TextLabel")
 Title.Size = UDim2.new(1, -100, 1, 0)
 Title.Position = UDim2.new(0, 20, 0, 0)
 Title.BackgroundTransparency = 1
-Title.Text = "Sorcerer Hub | v5.2"
+Title.Text = "Sorcerer Hub | v5.3"
 Title.TextColor3 = Color3.fromRGB(255, 255, 255)
 Title.TextSize = 16
 Title.Font = Enum.Font.GothamBold
@@ -398,7 +402,8 @@ local function createSelector(getOptions, onPick, title)
     end)
 end
 
-local function createInputWithSelector(parent, text, pos, width, placeholder, getOptionsFn, title)
+-- Исправленный селектор: теперь сразу шлет выбранное значение в onPick callback
+local function createInputWithSelector(parent, text, pos, width, placeholder, getOptionsFn, title, onPickCallback)
     local box = Instance.new("TextBox")
     box.Size = UDim2.new(0, width - 32, 0, 28)
     box.Position = pos
@@ -428,6 +433,7 @@ local function createInputWithSelector(parent, text, pos, width, placeholder, ge
     arrow.MouseButton1Click:Connect(function()
         createSelector(getOptionsFn, function(picked)
             box.Text = picked
+            if onPickCallback then onPickCallback(picked) end -- СРАЗУ ПРИМЕНЯЕМ
         end, title)
     end)
 
@@ -503,14 +509,14 @@ autoRejoinBtn.MouseButton1Click:Connect(function()
     saveSettings()
 end)
 
-local minPlayersBox = createInputWithSelector(pinataCard, tostring(Settings.PinataMinPlayers or 15), UDim2.new(0, 305, 0, 70), 70, "15", function() return {"5","10","15","20","25","30","40"} end, "Минимум игроков")
+local minPlayersBox = createInputWithSelector(pinataCard, tostring(Settings.PinataMinPlayers or 15), UDim2.new(0, 305, 0, 70), 70, "15", function() return {"5","10","15","20","25","30","40"} end, "Минимум игроков", function(val) Settings.PinataMinPlayers = tonumber(val) or 15; saveSettings() end)
 minPlayersBox.FocusLost:Connect(function()
     Settings.PinataMinPlayers = tonumber(minPlayersBox.Text) or 15
     saveSettings()
 end)
 
 createLabel(pinataCard, "Действие при малом онлайне:", UDim2.new(0, 15, 0, 110), UDim2.new(0, 230, 0, 16), Color3.fromRGB(200, 200, 255), 11)
-local rejoinModeBox = createInputWithSelector(pinataCard, Settings.PinataRejoinMode or "Teleport (новый сервер)", UDim2.new(0, 15, 0, 128), 300, "Teleport (новый сервер)", function() return {"Teleport (новый сервер)", "Leave (лобби)", "Wait (ничего не делать)"} end, "Режим реджойна")
+local rejoinModeBox = createInputWithSelector(pinataCard, Settings.PinataRejoinMode or "Teleport (новый сервер)", UDim2.new(0, 15, 0, 128), 300, "Teleport (новый сервер)", function() return {"Teleport (новый сервер)", "Leave (лобби)", "Wait (ничего не делать)"} end, "Режим реджойна", function(val) Settings.PinataRejoinMode = val; saveSettings() end)
 rejoinModeBox.FocusLost:Connect(function()
     Settings.PinataRejoinMode = rejoinModeBox.Text
     saveSettings()
@@ -524,7 +530,7 @@ local claimBtn = createBtn(claimCard, "Забрать всё", UDim2.new(0, 15, 
 local claimStatus = createLabel(claimCard, "", UDim2.new(0, 15, 0, 68), UDim2.new(1, -30, 0, 20), Color3.fromRGB(180, 255, 180))
 
 local summonCard = createCard(farmPage, "Призыв крэйтов", 105)
-local crateBox = createInputWithSelector(summonCard, Settings.CrateType, UDim2.new(0, 15, 0, 35), 160, "CrateType", function() return CRATE_OPTIONS end, "Выбор крэйта")
+local crateBox = createInputWithSelector(summonCard, Settings.CrateType, UDim2.new(0, 15, 0, 35), 160, "CrateType", function() return CRATE_OPTIONS end, "Выбор крэйта", function(val) Settings.CrateType = val; saveSettings() end)
 crateBox.FocusLost:Connect(function() Settings.CrateType = crateBox.Text; saveSettings() end)
 local summon1Btn = createBtn(summonCard, "x1", UDim2.new(0, 185, 0, 35), UDim2.new(0, 55, 0, 28))
 local summon10Btn = createBtn(summonCard, "x10", UDim2.new(0, 245, 0, 35), UDim2.new(0, 55, 0, 28))
@@ -555,6 +561,36 @@ autoStartBtn.MouseButton1Click:Connect(function()
     saveSettings()
 end)
 
+-- НОВАЯ КАРТОЧКА: Управление после матча
+local postMatchCard = createCard(mapPage, "После матча (Auto-Leave / Auto-Play)", 135)
+
+local autoLeaveState = Settings.AutoLeaveState
+local autoLeaveBtn = createBtn(postMatchCard, autoLeaveState and "ВКЛ" or "ВЫКЛ", UDim2.new(0, 15, 0, 35), UDim2.new(0, 55, 0, 28))
+autoLeaveBtn.BackgroundColor3 = autoLeaveState and Color3.fromRGB(40, 150, 60) or Color3.fromRGB(150, 50, 50)
+autoLeaveBtn.MouseButton1Click:Connect(function()
+    autoLeaveState = not autoLeaveState
+    Settings.AutoLeaveState = autoLeaveState
+    autoLeaveBtn.Text = autoLeaveState and "ВКЛ" or "ВЫКЛ"
+    autoLeaveBtn.BackgroundColor3 = autoLeaveState and Color3.fromRGB(40, 150, 60) or Color3.fromRGB(150, 50, 50)
+    saveSettings()
+end)
+createLabel(postMatchCard, "Авто-выход в лобби после Win/Lose", UDim2.new(0, 80, 0, 40), UDim2.new(0, 200, 0, 16), Color3.fromRGB(200, 200, 255), 11)
+
+local autoPlayState = Settings.AutoPlayState
+local autoPlayBtn = createBtn(postMatchCard, autoPlayState and "ВКЛ" or "ВЫКЛ", UDim2.new(0, 15, 0, 70), UDim2.new(0, 55, 0, 28))
+autoPlayBtn.BackgroundColor3 = autoPlayState and Color3.fromRGB(40, 150, 60) or Color3.fromRGB(150, 50, 50)
+autoPlayBtn.MouseButton1Click:Connect(function()
+    autoPlayState = not autoPlayState
+    Settings.AutoPlayState = autoPlayState
+    autoPlayBtn.Text = autoPlayState and "ВКЛ" or "ВЫКЛ"
+    autoPlayBtn.BackgroundColor3 = autoPlayState and Color3.fromRGB(40, 150, 60) or Color3.fromRGB(150, 50, 50)
+    saveSettings()
+end)
+createLabel(postMatchCard, "Авто-плей (рестарт):", UDim2.new(0, 80, 0, 75), UDim2.new(0, 200, 0, 16), Color3.fromRGB(200, 200, 255), 11)
+
+local mapSelectBox = createInputWithSelector(postMatchCard, Settings.AutoPlayMap or "Disaster", UDim2.new(0, 15, 0, 95), 180, "Map", function() return {"Disaster", "Culling", "Endless"} end, "Карта для авто-плея", function(val) Settings.AutoPlayMap = val; saveSettings() end)
+mapSelectBox.FocusLost:Connect(function() Settings.AutoPlayMap = mapSelectBox.Text; saveSettings() end)
+
 local restartCard = createCard(mapPage, "Авто-Рестарт (Leave)", 70)
 local autoRestartState = Settings.AutoRestartState
 local autoRestartBtn = createBtn(restartCard, autoRestartState and "ВКЛ" or "ВЫКЛ", UDim2.new(0, 15, 0, 35), UDim2.new(0, 120, 0, 28))
@@ -573,13 +609,13 @@ local leaveBtn = createBtn(exitCard, "В лобби (Leave)", UDim2.new(0, 15, 0
 -- ============ SHOP TAB ============
 local shopPage = Tabs["Shop"]
 local traitShopCard = createCard(shopPage, "Trait Shop", 95)
-local shopItemBox = createInputWithSelector(traitShopCard, Settings.ShopItem, UDim2.new(0, 15, 0, 35), 200, "ItemName", function() return SHOP_OPTIONS end, "Trait Shop Items")
+local shopItemBox = createInputWithSelector(traitShopCard, Settings.ShopItem, UDim2.new(0, 15, 0, 35), 200, "ItemName", function() return SHOP_OPTIONS end, "Trait Shop Items", function(val) Settings.ShopItem = val; saveSettings() end)
 shopItemBox.FocusLost:Connect(function() Settings.ShopItem = shopItemBox.Text; saveSettings() end)
 local buyTraitBtn = createBtn(traitShopCard, "Buy", UDim2.new(0, 225, 0, 35), UDim2.new(0, 70, 0, 28))
 local shopStatus = createLabel(traitShopCard, "CursedScroll / CursedCrystal / CasinoCrate", UDim2.new(0, 15, 0, 68), UDim2.new(1, -30, 0, 20))
 
 local annShopCard = createCard(shopPage, "Anniversary Shop", 105)
-local annItemBox = createInputWithSelector(annShopCard, Settings.AnnShopItem, UDim2.new(0, 15, 0, 35), 200, "AnniversaryCrystals", function() return ANN_OPTIONS end, "Anniversary Shop")
+local annItemBox = createInputWithSelector(annShopCard, Settings.AnnShopItem, UDim2.new(0, 15, 0, 35), 200, "AnniversaryCrystals", function() return ANN_OPTIONS end, "Anniversary Shop", function(val) Settings.AnnShopItem = val; saveSettings() end)
 annItemBox.FocusLost:Connect(function() Settings.AnnShopItem = annItemBox.Text; saveSettings() end)
 local annQtyBox = createBtn(annShopCard, "x" .. tostring(Settings.AnnShopQty), UDim2.new(0, 225, 0, 35), UDim2.new(0, 55, 0, 28))
 annQtyBox.MouseButton1Click:Connect(function()
@@ -601,7 +637,14 @@ local rollNameBox = createInputWithSelector(rollCard, "", UDim2.new(0, 15, 0, 48
 local findUuidBtn = createBtn(rollCard, "Найти UUID", UDim2.new(0, 225, 0, 48), UDim2.new(0, 100, 0, 28))
 
 createLabel(rollCard, "Tower UUID (▼ = выбор по UUID):", UDim2.new(0, 15, 0, 82), UDim2.new(1, -30, 0, 16))
-local uuidBox = createInputWithSelector(rollCard, Settings.RollUUID, UDim2.new(0, 15, 0, 100), 330, "xxxxxxxx-xxxx-xxxx-xxxx-xxxxxxxxxxxx", function() return getTowerUuidOptions() end, "UUID → нажми чтобы вставить")
+local uuidBox = createInputWithSelector(rollCard, Settings.RollUUID, UDim2.new(0, 15, 0, 100), 330, "xxxxxxxx-xxxx-xxxx-xxxx-xxxxxxxxxxxx", function() return getTowerUuidOptions() end, "UUID → нажми чтобы вставить", 
+    function(val)
+        local uuidOnly = val:match("|%s*([%w%-]+)$") or val
+        uuidBox.Text = uuidOnly
+        Settings.RollUUID = uuidOnly
+        saveSettings()
+    end
+)
 uuidBox.FocusLost:Connect(function()
     local text = uuidBox.Text
     local uuidOnly = text:match("|%s*([%w%-]+)$")
@@ -611,7 +654,7 @@ uuidBox.FocusLost:Connect(function()
 end)
 
 createLabel(rollCard, "Target trait (стоп когда выпадет):", UDim2.new(0, 15, 0, 132), UDim2.new(1, -30, 0, 16))
-local targetBox = createInputWithSelector(rollCard, Settings.RollTarget, UDim2.new(0, 15, 0, 150), 200, "Mythic / Divine / Haste3", function() return {"Haste1","Haste2","Haste3","Efficiency","Power","Divine","Mythic","Legendary","Epic","Rare"} end, "Target Trait")
+local targetBox = createInputWithSelector(rollCard, Settings.RollTarget, UDim2.new(0, 15, 0, 150), 200, "Mythic / Divine / Haste3", function() return {"Haste1","Haste2","Haste3","Efficiency","Power","Divine","Mythic","Legendary","Epic","Rare"} end, "Target Trait", function(val) Settings.RollTarget = val; saveSettings() end)
 targetBox.FocusLost:Connect(function() Settings.RollTarget = targetBox.Text; saveSettings() end)
 
 local roll1Btn = createBtn(rollCard, "Roll x1", UDim2.new(0, 15, 0, 190), UDim2.new(0, 80, 0, 28))
@@ -836,8 +879,71 @@ local function triggerPrompt(prompt)
     end
 end
 
+-- Проверка: мы в лобби или на карте?
+local function isInLobby()
+    -- Если на карте нет входов и порталов пеньяты, значит мы на арене/в загрузке
+    local lobbyMarkers = Workspace:FindFirstChild("DisasterEntry") or Workspace:FindFirstChild("PinataTeleporters") or Workspace:FindFirstChild("CullingEntry")
+    return lobbyMarkers ~= nil
+end
+
 -- ============================================================
--- ============ SMART AUTO-PINIATA (v5.2) =====================
+-- ============ MATCH END DETECTOR (Auto-Leave/Play) ==========
+-- ============================================================
+local MatchEnded = false
+
+local function handleMatchEnd()
+    if MatchEnded then return end
+    MatchEnded = true
+    
+    -- Отключаем авто-волны на время выхода
+    if autoStartState then
+        autoStartState = false
+        autoStartBtn.Text = "ВЫКЛ"
+        autoStartBtn.BackgroundColor3 = Color3.fromRGB(150, 50, 50)
+    end
+
+    if Settings.AutoLeaveState then
+        task.spawn(function()
+            task.wait(3) -- Ждем 3 сек, чтобы игрок увидел экран результатов
+            if R.Leave then pcall(function() R.Leave:FireServer() end) end
+            task.wait(5) -- Ждем прогрузки лобби
+            
+            if Settings.AutoPlayState and R.Leave then
+                -- Авто-плей: телепортируемся к нужному входу
+                local map = Settings.AutoPlayMap or "Disaster"
+                local entryName = "DisasterEntry"
+                if map == "Culling" then entryName = "CullingEntry"
+                elseif map == "Endless" then entryName = "EndlessGauntlet" end
+                
+                local entry = Workspace:FindFirstChild(entryName)
+                if entry then
+                    local part = entry:FindFirstChildWhichIsA("BasePart")
+                    if part then teleportTo(part.Position) end
+                end
+            end
+            task.wait(5)
+            MatchEnded = false
+        end)
+    else
+        task.wait(5)
+        MatchEnded = false
+    end
+end
+
+-- Слушаем появление окон Victory/Defeat
+local function checkGuiForEndScreen(gui)
+    if MatchEnded then return end
+    local n = string.lower(gui.Name)
+    if n:find("victory") or n:find("defeat") or n:find("gameover") or n:find("endscreen") or n:find("result") or n:find("lose") then
+        handleMatchEnd()
+    end
+end
+
+for _, gui in ipairs(LocalPlayer.PlayerGui:GetChildren()) do checkGuiForEndScreen(gui) end
+LocalPlayer.PlayerGui.ChildAdded:Connect(checkGuiForEndScreen)
+
+-- ============================================================
+-- ============ SMART AUTO-PINIATA (v5.3) =====================
 -- ============================================================
 local pinataRejoinCooldown = 0
 local pinataLastState = ""
@@ -866,25 +972,22 @@ local function isPinataActive()
     return true
 end
 
--- НОВАЯ ЛОГИКА РЕДЖОЙНА (Сначала портал, потом сервер)
 local function doPinataRejoin()
     local mode = Settings.PinataRejoinMode or "Teleport (новый сервер)"
 
-    -- ШАГ 1: Если мы внутри портала — выходим в лобби
+    -- Выходим из портала, если мы в нем
     local pg = LocalPlayer:FindFirstChild("PlayerGui")
     local ptGui = pg and pg:FindFirstChild("PinataTeleport")
     if ptGui and ptGui.Enabled then
         local leaveBtn = ptGui:FindFirstChild("Leave", true)
         if leaveBtn and leaveBtn:IsA("TextButton") then
-            pcall(function() leaveBtn:Click() end)
             pcall(function() firesignal(leaveBtn.MouseButton1Click) end)
         else
             if R.Leave then pcall(function() R.Leave:FireServer() end) end
         end
-        task.wait(2.5) -- Ждём прогрузку лобби
+        task.wait(2.5)
     end
 
-    -- ШАГ 2: Ищем лучший портал в лобби (>= 5 человек)
     task.wait(1.5)
     local best, bestCount = getBestPortal()
     
@@ -902,7 +1005,6 @@ local function doPinataRejoin()
         end
     end
 
-    -- ШАГ 3: Хороших порталов нет — полный реджойн на новый сервер
     if mode == "Teleport (новый сервер)" then
         pinataStatus.Text = "Порталов с людьми нет, ищу новый сервер..."
         pinataStatus.TextColor3 = Color3.fromRGB(255, 180, 80)
@@ -917,7 +1019,6 @@ local function doPinataRejoin()
     return false
 end
 
--- УМНЫЙ ПЕРЕХОД (Smart Hopping)
 local function tryPortalHop()
     local pg = LocalPlayer:FindFirstChild("PlayerGui")
     local ptGui = pg and pg:FindFirstChild("PinataTeleport")
@@ -949,7 +1050,6 @@ local function tryPortalHop()
         
         local leaveBtn = ptGui:FindFirstChild("Leave", true)
         if leaveBtn and leaveBtn:IsA("TextButton") then
-            pcall(function() leaveBtn:Click() end)
             pcall(function() firesignal(leaveBtn.MouseButton1Click) end)
         else
             if R.Leave then pcall(function() R.Leave:FireServer() end) end
@@ -981,6 +1081,16 @@ task.spawn(function()
             continue
         end
 
+        -- ЗАЩИТА: Работаем только в лобби
+        if not isInLobby() then
+            if pinataLastState ~= "in_match" then
+                pinataStatus.Text = "В матче (ожидание лобби)"
+                pinataStatus.TextColor3 = Color3.fromRGB(150, 150, 150)
+                pinataLastState = "in_match"
+            end
+            continue
+        end
+
         local now = tick()
         local minP = tonumber(Settings.PinataMinPlayers) or 15
         local pcount = #Players:GetPlayers()
@@ -989,7 +1099,7 @@ task.spawn(function()
         local ptGui = pg and pg:FindFirstChild("PinataTeleport")
         local inPortal = ptGui and ptGui.Enabled
 
-        -- 1. Проверка авто-реджойна (только если мы НЕ в портале)
+        -- 1. Проверка авто-реджойна (ТОЛЬКО в лобби)
         if not inPortal and autoRejoinState and Settings.PinataRejoinMode ~= "Wait (ничего не делать)" and pcount < minP and now > pinataRejoinCooldown then
             pinataStatus.Text = ("Сервер пустой (%d/%d), ищу другой..."):format(pcount, minP)
             pinataStatus.TextColor3 = Color3.fromRGB(255, 180, 80)
@@ -1006,7 +1116,6 @@ task.spawn(function()
                 task.wait(3)
                 continue
             else
-                -- Если хоп не удался, проверяем, стоит ли валить из пустого портала
                 local currentCount = 0
                 local pcLbl = ptGui:FindFirstChild("PlayerCount", true)
                 if pcLbl and pcLbl:IsA("TextLabel") then
@@ -1041,7 +1150,7 @@ task.spawn(function()
             continue
         end
 
-        -- 4. Событие активно. Ждём появления порталов
+        -- 4. Событие активно.
         local tpFolder = Workspace:FindFirstChild("PinataTeleporters")
         if not tpFolder or #tpFolder:GetChildren() == 0 then
             if pinataLastState ~= "wait_portals" then
@@ -1052,7 +1161,7 @@ task.spawn(function()
             continue
         end
 
-        -- 5. Ищем открытый портал и телепортируемся
+        -- 5. Ищем портал
         local bestPortal, bestCount = getBestPortal()
         if not bestPortal then
             if pinataLastState ~= "wait_open" then
@@ -1115,16 +1224,15 @@ disBtn.MouseButton1Click:Connect(function() tpToMode("DisasterEntry") end)
 cullingBtn.MouseButton1Click:Connect(function() tpToMode("CullingEntry") end)
 endlessBtn.MouseButton1Click:Connect(function() tpToMode("EndlessGauntlet") end)
 
--- ============ АВТО-СТАРТ ВОЛН ============
+-- ============ АВТО-СТАРТ ВОЛН (ОПТИМИЗИРОВАНО) ============
 local lastStartFire = 0
 task.spawn(function()
     while task.wait(2) do
-        if autoStartState and tick() - lastStartFire > 8 then
-            lastStartFire = tick()
-            for _, r in ipairs(ReplicatedStorage:GetDescendants()) do
-                if r.Name == "Start" and r:IsA("RemoteEvent") then
-                    pcall(function() r:FireServer() end)
-                end
+        if autoStartState and not isInLobby() and tick() - lastStartFire > 8 then
+            -- Стреляем только если мы на карте, а не в лобби
+            if R.StartWave then
+                lastStartFire = tick()
+                pcall(function() R.StartWave:FireServer() end)
             end
         end
     end
@@ -1229,13 +1337,8 @@ end
 summon1Btn.MouseButton1Click:Connect(function() summonCrates(1) end)
 summon10Btn.MouseButton1Click:Connect(function() summonCrates(10) end)
 summonAllBtn.MouseButton1Click:Connect(function()
-    task.spawn(function()
-        for i = 1, 50 do
-            if R.Summon then pcall(function() R.Summon:InvokeServer(Settings.CrateType, 1) end) end
-            task.wait(0.1)
-        end
-        summonStatus.Text = "Готово 50"
-    end)
+    summonCrates(50) -- Оптимизировано: 1 вызов с qty=50
+    summonStatus.Text = "Готово 50"
 end)
 
 local function summonPinatas(qty)
@@ -1245,12 +1348,7 @@ end
 pinataS1.MouseButton1Click:Connect(function() summonPinatas(1) end)
 pinataS10.MouseButton1Click:Connect(function() summonPinatas(10) end)
 pinataSAll.MouseButton1Click:Connect(function()
-    task.spawn(function()
-        for i = 1, 200 do
-            pcall(function() R.PiniataSummon:InvokeServer(1) end)
-            task.wait(0.05)
-        end
-    end)
+    summonPinatas(200) -- Оптимизировано: 1 вызов с qty=200
 end)
 
 -- ============ SHOP ============
