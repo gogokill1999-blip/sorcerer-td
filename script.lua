@@ -1,10 +1,12 @@
 -- ============================================================
--- Sorcerer TD | Premium Hub v6.2 (All-in-One + Full Features)
+-- Sorcerer TD | Premium Hub v6.0 (Webhook + Toast + Auto-Claim)
 -- ============================================================
--- [NEW] Вкладка "Tools": Магазин, Ролл, Коды, Экипировка, Данные
--- [FIX] Исправлена ошибка "attempt to call a nil value"
--- [NEW] Smart Server Hop (поиск сервера с макс. онлайном)
--- [NEW] Webhooks, Toast-уведомления, Anti-AFK, Auto-Claim
+-- CHANGELOG v6.0:
+-- [NEW] Красивые всплывающие уведомления (Toast)
+-- [NEW] Вкладка Webhook (Discord логи)
+-- [NEW] Логирование матчей (Победа/Поражение, режим, награды)
+-- [NEW] Авто-сбор наград (каждые 5 минут)
+-- [NEW] Anti-AFK (защита от вылета за бездействие)
 -- ============================================================
 
 local Players = game:GetService("Players")
@@ -17,10 +19,10 @@ local TweenService = game:GetService("TweenService")
 local VirtualUser = game:GetService("VirtualUser")
 local LocalPlayer = Players.LocalPlayer
 
--- Безопасный запуск через queue_on_teleport
+local SCRIPT_URL = "https://raw.githubusercontent.com/gogokill1999-blip/sorcerer-td/refs/heads/main/script.lua"
 pcall(function()
     if queue_on_teleport then
-        queue_on_teleport('loadstring(game:HttpGet("https://raw.githubusercontent.com/gogokill1999-blip/sorcerer-td/refs/heads/main/script.lua"))()')
+        queue_on_teleport(string.format('loadstring(game:HttpGet("%s"))()', SCRIPT_URL))
     end
 end)
 
@@ -42,6 +44,7 @@ end
 
 local R = {
     Summon          = getRemote("Remotes", "Crates", "Summon"),
+    OpenCrate       = getRemote("Remotes", "Crates", "OpenCrate"),
     PiniataSummon   = getRemote("Remotes", "Anniversary", "PiniataSummon"),
     ClaimGift       = getRemote("Remotes", "ClaimGift"),
     ClaimDaily      = findRemote("ClaimDaily", "RemoteEvent"),
@@ -99,7 +102,7 @@ local function saveSettings()
     pcall(function() writefile(SETTINGS_FILE, HttpService:JSONEncode(Settings)) end)
 end
 
--- ============ UI BASE & TOAST SYSTEM ============
+-- ============ TOAST SYSTEM ============
 local GUI_PARENT = LocalPlayer:WaitForChild("PlayerGui")
 local old = GUI_PARENT:FindFirstChild("SorcererTD_Hub")
 if old then old:Destroy() end
@@ -112,13 +115,13 @@ ScreenGui.DisplayOrder = 999
 ScreenGui.Parent = GUI_PARENT
 
 local ToastContainer = Instance.new("Frame")
-ToastContainer.Size = UDim2.new(0, 300, 1, -100)
-ToastContainer.Position = UDim2.new(1, -310, 0, 50)
+ToastContainer.Size = UDim2.new(0, 300, 1, 0)
+ToastContainer.Position = UDim2.new(1, -310, 0, 0)
 ToastContainer.BackgroundTransparency = 1
 ToastContainer.Parent = ScreenGui
 local toastLayout = Instance.new("UIListLayout")
 toastLayout.SortOrder = Enum.SortOrder.LayoutOrder
-toastLayout.VerticalAlignment = Enum.VerticalAlignment.Top
+toastLayout.VerticalAlignment = Enum.VerticalAlignment.Bottom
 toastLayout.Padding = UDim.new(0, 10)
 toastLayout.Parent = ToastContainer
 
@@ -184,7 +187,7 @@ local function sendWebhook(title, desc, color)
     end)
 end
 
--- ============ MAIN UI ============
+-- ============ UI BASE ============
 local MainFrame = Instance.new("Frame")
 MainFrame.Size = UDim2.new(0, 540 * Settings.Scale, 0, 440 * Settings.Scale)
 MainFrame.Position = UDim2.new(Settings.PosX, Settings.PosXOffset, Settings.PosY, Settings.PosYOffset)
@@ -207,7 +210,7 @@ local Title = Instance.new("TextLabel")
 Title.Size = UDim2.new(1, -100, 1, 0)
 Title.Position = UDim2.new(0, 20, 0, 0)
 Title.BackgroundTransparency = 1
-Title.Text = "Sorcerer Hub | v6.2"
+Title.Text = "Sorcerer Hub | v6.0"
 Title.TextColor3 = Color3.fromRGB(255, 255, 255)
 Title.TextSize = 16
 Title.Font = Enum.Font.GothamBold
@@ -360,6 +363,7 @@ local function createLabel(parent, text, pos, size, color, sz)
     return lbl
 end
 
+-- ============ SELECTOR & INPUT ============
 local function createSelector(getOptions, onPick, title)
     local overlay = Instance.new("Frame")
     overlay.Size = UDim2.new(1, 0, 1, 0)
@@ -492,13 +496,16 @@ end
 
 addTabButton("Farm")
 addTabButton("Map")
-addTabButton("Tools")
-addTabButton("Webhook")
+addTabButton("Shop")
+addTabButton("Roll")
+addTabButton("Codes")
+addTabButton("Equip")
+addTabButton("Webhook") -- Новая вкладка
 addTabButton("Settings")
 
 -- ============ FARM TAB ============
 local farmPage = Tabs["Farm"]
-local pinataCard = createCard(farmPage, "Авто-Пеньята (Smart Server Hop)", 195)
+local pinataCard = createCard(farmPage, "Авто-Пеньята (Smart + Auto-Rejoin)", 195)
 local pinataAutoState = Settings.PinataState
 local pinataBtn = createBtn(pinataCard, pinataAutoState and "ВКЛ" or "ВЫКЛ", UDim2.new(0, 15, 0, 35), UDim2.new(0, 130, 0, 28))
 pinataBtn.BackgroundColor3 = pinataAutoState and Color3.fromRGB(40, 150, 60) or Color3.fromRGB(150, 50, 50)
@@ -568,75 +575,17 @@ end)
 createLabel(postMatchCard, "Авто-плей (рестарт):", UDim2.new(0, 80, 0, 75), UDim2.new(0, 200, 0, 16))
 local mapSelectBox = createInputWithSelector(postMatchCard, Settings.AutoPlayMap, UDim2.new(0, 15, 0, 95), 180, "Map", function() return {"Disaster", "Culling", "Endless"} end, "Карта", function(val) Settings.AutoPlayMap = val; saveSettings() end)
 
--- ============ TOOLS TAB (Старые фичи) ============
-local toolsPage = Tabs["Tools"]
-local TOWER_PRIORITY = {
-    "Sukuna", "Gojo", "Megumi", "Toji", "Mahito", "Yuta",
-    "RedScarfSorcererAwk", "SukunaAwk", "SorcererAgent", "FingerBearer",
-    "RedScarfSorcerer", "KatanaSorcerer", "BowSorcerer", "PartySorcerer", "BasicSorcerer"
-}
-local function towerRank(name)
-    for i, pattern in ipairs(TOWER_PRIORITY) do
-        if string.find(name, pattern) then return i end
-    end
-    return #TOWER_PRIORITY + 1
-end
-local function getTowerNameOptions()
-    local set = {}
-    if CachedData and CachedData.Towers then
-        for _, t in pairs(CachedData.Towers) do
-            if t.Name and t.Name ~= "BasicSorcerer" then set[t.Name] = true end
-        end
-    end
-    local list = {}
-    for n in pairs(set) do table.insert(list, n) end
-    table.sort(list)
-    return list
-end
-local function getTowerUuidOptions()
-    local list = {}
-    if CachedData and CachedData.Towers then
-        for uuid, t in pairs(CachedData.Towers) do
-            if t.Name and t.Name ~= "BasicSorcerer" then
-                table.insert(list, t.Name .. " | " .. uuid)
-            end
-        end
-    end
-    table.sort(list)
-    return list
-end
-
--- Auto Equip
-local equipCard = createCard(toolsPage, "Auto-Equip (Лучшие башни)", 95)
-local refreshEquipBtn = createBtn(equipCard, "Обновить данные", UDim2.new(0, 15, 0, 35), UDim2.new(0, 160, 0, 28))
-local autoEquipBtn = createBtn(equipCard, "Надеть лучшее", UDim2.new(0, 185, 0, 35), UDim2.new(0, 180, 0, 28))
-autoEquipBtn.BackgroundColor3 = Color3.fromRGB(40, 150, 60)
-local equipStatus = createLabel(equipCard, "", UDim2.new(0, 15, 0, 68), UDim2.new(1, -30, 0, 16))
-
--- Auto Roll
-local rollCard = createCard(toolsPage, "Auto-Roll Trait", 220)
-createLabel(rollCard, "Tower UUID:", UDim2.new(0, 15, 0, 30), UDim2.new(1, -30, 0, 16))
-local uuidBox = createInputWithSelector(rollCard, Settings.RollUUID, UDim2.new(0, 15, 0, 48), 330, "UUID", function() return getTowerUuidOptions() end, "UUID", function(val)
-    local uuidOnly = val:match("|%s*([%w%-]+)$") or val
-    uuidBox.Text = uuidOnly
-    Settings.RollUUID = uuidOnly
+local autoCard = createCard(mapPage, "Авто-Запуск волн", 70)
+local autoStartState = Settings.AutoStartState
+local autoStartBtn = createBtn(autoCard, autoStartState and "ВКЛ" or "ВЫКЛ", UDim2.new(0, 15, 0, 35), UDim2.new(0, 120, 0, 28))
+autoStartBtn.BackgroundColor3 = autoStartState and Color3.fromRGB(40, 150, 60) or Color3.fromRGB(150, 50, 50)
+autoStartBtn.MouseButton1Click:Connect(function()
+    autoStartState = not autoStartState
+    Settings.AutoStartState = autoStartState
+    autoStartBtn.Text = autoStartState and "ВКЛ" or "ВЫКЛ"
+    autoStartBtn.BackgroundColor3 = autoStartState and Color3.fromRGB(40, 150, 60) or Color3.fromRGB(150, 50, 50)
     saveSettings()
 end)
-createLabel(rollCard, "Target trait:", UDim2.new(0, 15, 0, 82), UDim2.new(1, -30, 0, 16))
-local targetBox = createInputWithSelector(rollCard, Settings.RollTarget, UDim2.new(0, 15, 0, 100), 200, "Mythic / Divine", function() return {"Haste3","Efficiency","Power","Divine","Mythic","Legendary"} end, "Trait", function(val) Settings.RollTarget = val; saveSettings() end)
-local roll1Btn = createBtn(rollCard, "Roll x1", UDim2.new(0, 15, 0, 140), UDim2.new(0, 80, 0, 28))
-local rollLoopBtn = createBtn(rollCard, "LOOP: OFF", UDim2.new(0, 105, 0, 140), UDim2.new(0, 110, 0, 28))
-rollLoopBtn.BackgroundColor3 = Color3.fromRGB(150, 50, 50)
-local rollLog = createLabel(rollCard, "", UDim2.new(0, 15, 0, 175), UDim2.new(1, -30, 0, 40), Color3.fromRGB(200, 200, 200), 10)
-
--- Shop & Codes
-local shopCard = createCard(toolsPage, "Shop & Крэйты", 135)
-local crateBox = createInputWithSelector(shopCard, Settings.CrateType, UDim2.new(0, 15, 0, 35), 160, "Crate", function() return {"GoldCrate", "CasinoCrate", "SilverCrate", "BronzeCrate", "EventCrate"} end, "Крэйт", function(val) Settings.CrateType = val; saveSettings() end)
-local summon10Btn = createBtn(shopCard, "Summon x10", UDim2.new(0, 185, 0, 35), UDim2.new(0, 100, 0, 28))
-local summonAllBtn = createBtn(shopCard, "Summon 50", UDim2.new(0, 295, 0, 35), UDim2.new(0, 100, 0, 28))
-local redeemAllBtn = createBtn(shopCard, "Активировать коды", UDim2.new(0, 15, 0, 75), UDim2.new(0, 180, 0, 28))
-redeemAllBtn.BackgroundColor3 = Color3.fromRGB(40, 150, 60)
-local toolsStatus = createLabel(shopCard, "", UDim2.new(0, 15, 0, 108), UDim2.new(1, -30, 0, 20))
 
 -- ============ WEBHOOK TAB ============
 local webhookPage = Tabs["Webhook"]
@@ -671,8 +620,19 @@ testWhBtn.MouseButton1Click:Connect(function()
 end)
 
 local logCard = createCard(webhookPage, "События для отправки", 150)
+local logJoinState = Settings.LogJoin
+local logJoinBtn = createBtn(logCard, (logJoinState and "✓ " or "✗ ") .. "Вход в игру / Лобби", UDim2.new(0, 15, 0, 35), UDim2.new(0, 220, 0, 28))
+logJoinBtn.BackgroundColor3 = logJoinState and Color3.fromRGB(40, 100, 60) or Color3.fromRGB(100, 50, 50)
+logJoinBtn.MouseButton1Click:Connect(function()
+    logJoinState = not logJoinState
+    Settings.LogJoin = logJoinState
+    logJoinBtn.Text = (logJoinState and "✓ " or "✗ ") .. "Вход в игру / Лобби"
+    logJoinBtn.BackgroundColor3 = logJoinState and Color3.fromRGB(40, 100, 60) or Color3.fromRGB(100, 50, 50)
+    saveSettings()
+end)
+
 local logMatchState = Settings.LogMatch
-local logMatchBtn = createBtn(logCard, (logMatchState and "✓ " or "✗ ") .. "Результат матча (Win/Lose)", UDim2.new(0, 15, 0, 35), UDim2.new(0, 220, 0, 28))
+local logMatchBtn = createBtn(logCard, (logMatchState and "✓ " or "✗ ") .. "Результат матча (Win/Lose)", UDim2.new(0, 15, 0, 70), UDim2.new(0, 220, 0, 28))
 logMatchBtn.BackgroundColor3 = logMatchState and Color3.fromRGB(40, 100, 60) or Color3.fromRGB(100, 50, 50)
 logMatchBtn.MouseButton1Click:Connect(function()
     logMatchState = not logMatchState
@@ -683,7 +643,7 @@ logMatchBtn.MouseButton1Click:Connect(function()
 end)
 
 local logPinataState = Settings.LogPiñata
-local logPinataBtn = createBtn(logCard, (logPinataState and "✓ " or "✗ ") .. "События Пеньяты (Реджойн)", UDim2.new(0, 15, 0, 70), UDim2.new(0, 220, 0, 28))
+local logPinataBtn = createBtn(logCard, (logPinataState and "✓ " or "✗ ") .. "События Пеньяты (Реджойн)", UDim2.new(0, 15, 0, 105), UDim2.new(0, 220, 0, 28))
 logPinataBtn.BackgroundColor3 = logPinataState and Color3.fromRGB(40, 100, 60) or Color3.fromRGB(100, 50, 50)
 logPinataBtn.MouseButton1Click:Connect(function()
     logPinataState = not logPinataState
@@ -763,58 +723,6 @@ local function isInLobby()
     return (Workspace:FindFirstChild("DisasterEntry") or Workspace:FindFirstChild("PinataTeleporters") or Workspace:FindFirstChild("CullingEntry")) ~= nil
 end
 
--- ============ SMART SERVER HOP ============
-local function getMaxServer()
-    local placeId = game.PlaceId
-    local currentJobId = game.JobId
-    local url = string.format("https://games.roblox.com/v1/games/%d/servers/Public?sortOrder=Desc&limit=100", placeId)
-    local success, response = pcall(function() return HttpService:JSONDecode(game:HttpGet(url)) end)
-    if success and response and response.data then
-        local bestServer = nil
-        local maxPlayers = 0
-        for _, server in ipairs(response.data) do
-            if server.playing < server.maxPlayers and server.id ~= currentJobId then
-                if server.playing > maxPlayers then
-                    maxPlayers = server.playing
-                    bestServer = server.id
-                end
-            end
-        end
-        if bestServer then return bestServer, maxPlayers end
-    end
-    return nil, 0
-end
-
-local function doPinataRejoin()
-    local mode = Settings.PinataRejoinMode or "Teleport (новый сервер)"
-    local pg = LocalPlayer:FindFirstChild("PlayerGui")
-    local ptGui = pg and pg:FindFirstChild("PinataTeleport")
-    
-    if ptGui and ptGui.Enabled then
-        local leaveBtn = ptGui:FindFirstChild("Leave", true)
-        if leaveBtn then pcall(function() firesignal(leaveBtn.MouseButton1Click) end) else
-            if R.Leave then pcall(function() R.Leave:FireServer() end) end
-        end
-        task.wait(2.5)
-    end
-    
-    if mode == "Teleport (новый сервер)" then
-        pinataStatus.Text = "Ищу максимально заполненный сервер..."
-        local targetJobId, targetPlayers = getMaxServer()
-        if targetJobId then
-            if Settings.LogPiñata then sendWebhook("📡 Смена сервера", ("Переход на сервер с %d игроками"):format(targetPlayers), 16776960) end
-            showToast("Смена сервера", ("Найден сервер с %d игроками!"):format(targetPlayers), Color3.fromRGB(100, 255, 100))
-            if R.Leave then pcall(function() R.Leave:FireServer() end) end
-            task.wait(3)
-            pcall(function() TeleportService:TeleportToPlaceInstance(game.PlaceId, targetJobId, LocalPlayer) end)
-        else
-            if R.Leave then pcall(function() R.Leave:FireServer() end) end
-            task.wait(3)
-            pcall(function() TeleportService:Teleport(game.PlaceId, LocalPlayer) end)
-        end
-    end
-end
-
 -- ============ ANTI-AFK ============
 task.spawn(function()
     while task.wait(60) do
@@ -827,7 +735,23 @@ task.spawn(function()
     end
 end)
 
--- ============ MATCH END LOGIC ============
+-- ============ AUTO CLAIM LOOP ============
+task.spawn(function()
+    while task.wait(300) do -- 5 минут
+        if Settings.AutoClaim and isInLobby() then
+            if refreshData() then
+                -- Логика claimAll() (вызовем позже, когда она определена)
+                pcall(function()
+                    if R.ClaimDaily then R.ClaimDaily:FireServer() end
+                    if R.ClaimQuest then R.ClaimQuest:FireServer("Daily", "AllQuests") end
+                end)
+                showToast("Auto-Claim", "Собран Daily/Weekly контент", Color3.fromRGB(100, 255, 100))
+            end
+        end
+    end
+end)
+
+-- ============ MATCH END LOGIC & WEBHOOK ============
 local MatchEnded = false
 local lastGameMode = "Unknown"
 
@@ -850,6 +774,7 @@ local function handleMatchEnd()
     local endScreen = gameGui and gameGui:FindFirstChild("EndScreen")
     if not endScreen then MatchEnded = false; return end
 
+    -- Парсим награды и результат
     local isWin = false
     local waves = "0"
     local rewards = ""
@@ -865,6 +790,7 @@ local function handleMatchEnd()
         if w then waves = w end
     end
 
+    -- Собираем все числа (награды) с экрана
     for _, txt in ipairs(endScreen:GetDescendants()) do
         if txt:IsA("TextLabel") and not txt:IsDescendantOf(title) and not txt:IsDescendantOf(subtitle) then
             local clean = txt.Text:match("^%d+$")
@@ -875,7 +801,11 @@ local function handleMatchEnd()
     if Settings.LogMatch then
         local color = isWin and 65280 or 16711680
         local status = isWin and "ПОБЕДА" or "ПОРАЖЕНИЕ"
-        sendWebhook("🏆 Матч окончен: " .. status, "**Режим:** " .. lastGameMode .. "\n**Волн пройдено:** " .. waves .. "\n**Награды:**" .. (rewards ~= "" and rewards or " Нет данных"), color)
+        sendWebhook("🏆 Матч окончен: " .. status, 
+            "**Режим:** " .. lastGameMode .. 
+            "\n**Волн пройдено:** " .. waves .. 
+            "\n**Награды (монеты/опыт):**" .. (rewards ~= "" and rewards or " Нет данных"), 
+            color)
         showToast("Матч завершен", status .. " в режиме " .. lastGameMode, isWin and Color3.fromRGB(100, 255, 100) or Color3.fromRGB(255, 100, 100))
     end
 
@@ -898,7 +828,9 @@ local function handleMatchEnd()
         end
         if Settings.AutoLeaveState then
             local exitBtn = endScreen:FindFirstChild("Exit")
-            if exitBtn then forceClick(exitBtn) else if R.Leave then pcall(function() R.Leave:FireServer() end) end end
+            if exitBtn then forceClick(exitBtn) else
+                if R.Leave then pcall(function() R.Leave:FireServer() end) end
+            end
             task.wait(5)
             if Settings.AutoPlayState then
                 local map = Settings.AutoPlayMap or "Disaster"
@@ -922,7 +854,9 @@ task.spawn(function()
         local gameGui = LocalPlayer.PlayerGui:FindFirstChild("GameGui")
         if gameGui then
             local endScreen = gameGui:FindFirstChild("EndScreen")
-            if endScreen and endScreen.Visible then handleMatchEnd() end
+            if endScreen and endScreen.Visible then
+                handleMatchEnd()
+            end
         end
     end
 end)
@@ -931,6 +865,7 @@ end)
 local pinataRejoinCooldown = 0
 local pinataRushStartTime = nil
 local portalSearchStartTime = nil
+local lastLobbyState = false
 
 local function getPinataTimerGui()
     local info = Workspace:FindFirstChild("PinataInfo")
@@ -949,6 +884,65 @@ local function isPinataActive()
     return false
 end
 
+local function doPinataRejoin()
+    local mode = Settings.PinataRejoinMode or "Teleport (новый сервер)"
+    local pg = LocalPlayer:FindFirstChild("PlayerGui")
+    local ptGui = pg and pg:FindFirstChild("PinataTeleport")
+    
+    if ptGui and ptGui.Enabled then
+        local leaveBtn = ptGui:FindFirstChild("Leave", true)
+        if leaveBtn then pcall(function() firesignal(leaveBtn.MouseButton1Click) end)
+        else if R.Leave then pcall(function() R.Leave:FireServer() end) end end
+        task.wait(2.5)
+    end
+    
+    if mode == "Teleport (новый сервер)" then
+        if Settings.LogPiñata then
+            sendWebhook("📡 Смена сервера", "Сервер пуст. Ищем новый для пеньяты.", 16776960)
+        end
+        showToast("Пеньята", "Сервер пуст, меняю на новый...", Color3.fromRGB(255, 200, 100))
+        if R.Leave then pcall(function() R.Leave:FireServer() end) end
+        task.wait(3)
+        pcall(function() TeleportService:Teleport(game.PlaceId, LocalPlayer) end)
+    end
+end
+
+local function tryPortalHop()
+    local pg = LocalPlayer:FindFirstChild("PlayerGui")
+    local ptGui = pg and pg:FindFirstChild("PinataTeleport")
+    if not ptGui or not ptGui.Enabled then return false end 
+    local progressBar = ptGui:FindFirstChild("ProgressBar", true)
+    local timerLbl = progressBar and progressBar:FindFirstChild("Title")
+    if not timerLbl then return false end
+    local timeStr = string.match(timerLbl.Text, "([%d%.]+)")
+    local timeLeft = tonumber(timeStr)
+    if not timeLeft or timeLeft > 5 then return false end
+    local currentCount = 0
+    local pcLbl = ptGui:FindFirstChild("PlayerCount", true)
+    if pcLbl then
+        local curStr = pcLbl.Text:match("(%d+)%s*/")
+        if curStr then currentCount = tonumber(curStr) end
+    end
+    if currentCount >= 3 then return false end
+    local best, bestCount = getBestPortal()
+    if best and bestCount > currentCount and bestCount > 0 then
+        local leaveBtn = ptGui:FindFirstChild("Leave", true)
+        if leaveBtn then pcall(function() firesignal(leaveBtn.MouseButton1Click) end) else
+            if R.Leave then pcall(function() R.Leave:FireServer() end) end
+        end
+        task.wait(1.5)
+        local targetPart = best:FindFirstChildWhichIsA("BasePart")
+        local prompt = best:FindFirstChildWhichIsA("ProximityPrompt", true)
+        if targetPart then
+            teleportTo(targetPart.Position)
+            task.wait(1.5)
+            triggerPrompt(prompt)
+            return true
+        end
+    end
+    return false
+end
+
 task.spawn(function()
     while task.wait(1.5) do
         if not pinataAutoState then
@@ -960,6 +954,18 @@ task.spawn(function()
             pinataStatus.Text = "В матче..."
             pinataRushStartTime = nil; portalSearchStartTime = nil
             continue
+        end
+
+        -- Логирование входа в лобби (1 раз за заход)
+        if not lastLobbyState and Settings.LogJoin then
+            lastLobbyState = true
+            local pcount = #Players:GetPlayers()
+            sendWebhook("🏠 Игрок в лобби", 
+                "**Ник:** " .. LocalPlayer.Name .. 
+                "\n**Сервер:** " .. game.JobId .. 
+                "\n**Игроков:** " .. pcount, 3447003)
+        elseif not isInLobby() then
+            lastLobbyState = false
         end
 
         local now = tick()
@@ -979,6 +985,11 @@ task.spawn(function()
         if not pinataRushStartTime then pinataRushStartTime = tick() end
         local timeSinceEventStart = tick() - pinataRushStartTime
 
+        -- Логируем старт пеньяты
+        if timeSinceEventStart < 2 and Settings.LogPiñata then
+            sendWebhook("🎉 Старт Piñata Rush", "Начинаем искать порталы!", 3447003)
+        end
+
         if not inPortal and autoRejoinState and Settings.PinataRejoinMode ~= "Wait (ничего не делать)" and pcount < minP and now > pinataRejoinCooldown then
             pinataRejoinCooldown = now + 30
             doPinataRejoin()
@@ -987,10 +998,12 @@ task.spawn(function()
         end
 
         if inPortal then
-            local progressBar = ptGui:FindFirstChild("ProgressBar", true)
-            local timerLbl = progressBar and progressBar:FindFirstChild("Title")
-            pinataStatus.Text = "Ожидание: " .. (timerLbl and timerLbl.Text or "...")
-            pinataRushStartTime = nil; portalSearchStartTime = nil
+            if not tryPortalHop() then
+                local progressBar = ptGui:FindFirstChild("ProgressBar", true)
+                local timerLbl = progressBar and progressBar:FindFirstChild("Title")
+                pinataStatus.Text = "Ожидание: " .. (timerLbl and timerLbl.Text or "...")
+                pinataRushStartTime = nil; portalSearchStartTime = nil
+            end
             continue
         end
 
@@ -1022,6 +1035,7 @@ task.spawn(function()
             local hrp = char and char:FindFirstChild("HumanoidRootPart")
             if targetPart and hrp then
                 pinataStatus.Text = ("Вход в портал (%d игр.)"):format(bestCount)
+                showToast("Пеньята", "Заходим в портал ("..bestCount.." игр.)", Color3.fromRGB(100, 255, 100))
                 if (hrp.Position - targetPart.Position).Magnitude > 15 then teleportTo(targetPart.Position); task.wait(1.5) end
                 triggerPrompt(prompt)
                 task.wait(6)
@@ -1031,7 +1045,7 @@ task.spawn(function()
     end
 end)
 
--- ============ AUTO CLAIM LOOP ============
+-- ============ CLAIM ALL ============
 local function claimAll()
     if not CachedData then refreshData() end
     if not CachedData then return 0 end
@@ -1082,109 +1096,6 @@ claimBtn.MouseButton1Click:Connect(function()
         claimBtn.Text = "Забрать всё"
         claimBtn.BackgroundColor3 = Color3.fromRGB(55, 55, 75)
         showToast("Награды", ("Собрано %d наград"):format(n), Color3.fromRGB(100, 255, 100))
-    end)
-end)
-
-task.spawn(function()
-    while task.wait(300) do
-        if Settings.AutoClaim and isInLobby() then
-            task.spawn(function()
-                refreshData()
-                local n = claimAll()
-                if n > 0 then showToast("Auto-Claim", ("Собрано %d наград"):format(n), Color3.fromRGB(100, 255, 100)) end
-            end)
-        end
-    end
-end)
-
--- ============ TOOLS LOGIC ============
-refreshEquipBtn.MouseButton1Click:Connect(function()
-    equipStatus.Text = "Обновляю..."
-    task.spawn(function()
-        if refreshData() then equipStatus.Text = "Готово" else equipStatus.Text = "Нет данных" end
-    end)
-end)
-
-autoEquipBtn.MouseButton1Click:Connect(function()
-    autoEquipBtn.Text = "Работаю..."
-    task.spawn(function()
-        if not refreshData() then autoEquipBtn.Text = "Надеть лучшее"; return end
-        local towers = CachedData.Towers
-        if not towers then autoEquipBtn.Text = "Надеть лучшее"; return end
-        local list = {}
-        for uuid, t in pairs(towers) do
-            if t.UUID and t.Name ~= "BasicSorcerer" then table.insert(list, {UUID=uuid, Name=t.Name, Equipped=t.Equipped, Rank=towerRank(t.Name)}) end
-        end
-        table.sort(list, function(a,b) return a.Rank < b.Rank end)
-        equipStatus.Text = "Снимаю..."
-        for _, t in ipairs(list) do
-            if t.Equipped and R.UnequipTower then pcall(function() R.UnequipTower:FireServer(t.UUID) end); task.wait(0.15) end
-        end
-        equipStatus.Text = "Надеваю..."
-        for i = 1, math.min(5, #list) do
-            if R.EquipTower then pcall(function() R.EquipTower:FireServer(list[i].UUID) end); task.wait(0.2) end
-        end
-        equipStatus.Text = ("Надето: %d"):format(math.min(5, #list))
-        autoEquipBtn.Text = "Надеть лучшее"
-    end)
-end)
-
-local rollActive = false
-local function doRoll()
-    if not R.RollTrait or Settings.RollUUID == "" then return false end
-    return pcall(function() R.RollTrait:InvokeServer(Settings.RollUUID) end)
-end
-roll1Btn.MouseButton1Click:Connect(function() doRoll() end)
-rollLoopBtn.MouseButton1Click:Connect(function()
-    if rollActive then
-        rollActive = false
-        rollLoopBtn.Text = "LOOP: OFF"
-        rollLoopBtn.BackgroundColor3 = Color3.fromRGB(150, 50, 50)
-    else
-        rollActive = true
-        rollLoopBtn.Text = "LOOP: ON"
-        rollLoopBtn.BackgroundColor3 = Color3.fromRGB(40, 150, 60)
-        task.spawn(function()
-            while rollActive do doRoll(); task.wait(Settings.RollDelay) end
-        end)
-    end
-end)
-if R.UpdateTrait then
-    R.UpdateTrait.OnClientEvent:Connect(function(...)
-        local text = ""
-        for _, a in ipairs({...}) do text = text .. " " .. tostring(a) end
-        rollLog.Text = text:sub(1, 50)
-        if rollActive and Settings.RollTarget ~= "" and string.find(string.lower(text), string.lower(Settings.RollTarget)) then
-            rollActive = false
-            rollLoopBtn.Text = "LOOP: OFF"
-            rollLoopBtn.BackgroundColor3 = Color3.fromRGB(150, 50, 50)
-            showToast("Ролл", "Выпал трейт: " .. Settings.RollTarget, Color3.fromRGB(255, 215, 0))
-        end
-    end)
-end
-
-summon10Btn.MouseButton1Click:Connect(function()
-    if R.Summon then pcall(function() R.Summon:InvokeServer(Settings.CrateType, 10) end) end
-    toolsStatus.Text = "Summon x10"
-end)
-summonAllBtn.MouseButton1Click:Connect(function()
-    if R.Summon then pcall(function() R.Summon:InvokeServer(Settings.CrateType, 50) end) end
-    toolsStatus.Text = "Summon x50"
-end)
-redeemAllBtn.MouseButton1Click:Connect(function()
-    toolsStatus.Text = "Активирую коды..."
-    task.spawn(function()
-        if not CachedData then refreshData() end
-        if not CachedData or not CachedData.Codes then return end
-        local count = 0
-        for code, redeemed in pairs(CachedData.Codes) do
-            if redeemed == false then
-                pcall(function() R.RedeemCode:InvokeServer(code) end)
-                count = count + 1
-                task.wait(0.4)
-            end
-        end
-        toolsStatus.Text = ("Активировано: %d"):format(count)
     end)
 end)
 
