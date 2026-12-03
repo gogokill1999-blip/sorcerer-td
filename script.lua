@@ -1,11 +1,9 @@
 -- ============================================================
--- Sorcerer TD | Premium Hub v5.4 (Fast Replay + Direct Path)
+-- Sorcerer TD | Premium Hub v5.5 (Smart Piñata Wait)
 -- ============================================================
--- CHANGELOG v5.4:
--- [NEW] Точные пути к EndScreen (GameGui.EndScreen) + Обход защиты (getconnections)
--- [NEW] Умный Auto-Play: если Авто-выход ВЫКЛ, жмет "Play Again" (мгновенный рестарт)
--- [FIX] Авто-пеньята и Авто-реджойн работают ТОЛЬКО в лобби (isInLobby)
--- [FIX] Оптимизация поиска Start Remote (кеширование, чтобы не крашить Delta)
+-- CHANGELOG v5.5:
+-- [NEW] Строгая проверка старта пеньяты (ждем текст "Open")
+-- [NEW] Задержка 10 секунд перед входом в пустой портал
 -- ============================================================
 
 local Players = game:GetService("Players")
@@ -130,7 +128,7 @@ local Title = Instance.new("TextLabel")
 Title.Size = UDim2.new(1, -100, 1, 0)
 Title.Position = UDim2.new(0, 20, 0, 0)
 Title.BackgroundTransparency = 1
-Title.Text = "Sorcerer Hub | v5.4"
+Title.Text = "Sorcerer Hub | v5.5"
 Title.TextColor3 = Color3.fromRGB(255, 255, 255)
 Title.TextSize = 16
 Title.Font = Enum.Font.GothamBold
@@ -886,7 +884,6 @@ end
 -- ============================================================
 local MatchEnded = false
 
--- Функция "Мега-клика" для обхода защиты
 local function forceClick(btn)
     if not btn then return end
     print("[Hub] Попытка нажать: " .. btn.Name)
@@ -922,9 +919,8 @@ local function handleMatchEnd()
             return
         end
 
-        task.wait(3) -- Задержка, чтобы игрок увидел экран
+        task.wait(3)
 
-        -- 1. Если включен ТОЛЬКО Авто-плей (без авто-выхода) -> жмем Replay
         if Settings.AutoPlayState and not Settings.AutoLeaveState then
             local replayBtn = endScreen:FindFirstChild("Replay")
             if replayBtn then
@@ -935,7 +931,6 @@ local function handleMatchEnd()
             end
         end
 
-        -- 2. Если включен Авто-выход -> жмем Exit
         if Settings.AutoLeaveState then
             local exitBtn = endScreen:FindFirstChild("Exit")
             if exitBtn then
@@ -944,9 +939,8 @@ local function handleMatchEnd()
                 if R.Leave then pcall(function() R.Leave:FireServer() end) end
             end
             
-            task.wait(5) -- Ждем прогрузки лобби
+            task.wait(5)
             
-            -- Если после выхода нужен авто-плей -> бежим к карте
             if Settings.AutoPlayState then
                 local map = Settings.AutoPlayMap or "Disaster"
                 local entryName = "DisasterEntry"
@@ -965,7 +959,6 @@ local function handleMatchEnd()
     end)
 end
 
--- Надежный детектор (на случай если GameGui подгружается с задержкой)
 task.spawn(function()
     while task.wait(1) do
         if MatchEnded then continue end
@@ -980,10 +973,11 @@ task.spawn(function()
 end)
 
 -- ============================================================
--- ============ SMART AUTO-PINIATA (v5.4) =====================
+-- ============ SMART AUTO-PINIATA (v5.5) =====================
 -- ============================================================
 local pinataRejoinCooldown = 0
 local pinataLastState = ""
+local emptyPortalWaitStart = nil -- Таймер ожидания пустого портала
 
 local function getPinataTimerGui()
     local info = Workspace:FindFirstChild("PinataInfo")
@@ -999,14 +993,15 @@ local function getPinataTimerGui()
     return nil
 end
 
+-- СТРОГАЯ ПРОВЕРКА: Ждем, пока не появится слово "Open"
 local function isPinataActive()
     local timerLabel = getPinataTimerGui()
     if not timerLabel then return false end 
     local text = timerLabel.Text
-    if string.find(text, "Next") or string.find(text, "in:") then
-        return false
+    if string.find(text, "Open") then
+        return true
     end
-    return true
+    return false
 end
 
 local function doPinataRejoin()
@@ -1080,7 +1075,8 @@ local function tryPortalHop()
     if currentCount >= 5 then return false end
     
     local best, bestCount = getBestPortal()
-    if best and bestCount > currentCount then
+    -- Не прыгаем в портал, где тоже 0 людей
+    if best and bestCount > currentCount and bestCount > 0 then
         pinataStatus.Text = ("Переход: %d -> %d игр..."):format(currentCount, bestCount)
         pinataStatus.TextColor3 = Color3.fromRGB(255, 100, 255)
         
@@ -1113,6 +1109,7 @@ task.spawn(function()
                 pinataStatus.TextColor3 = Color3.fromRGB(180, 180, 220)
                 pinataLastState = "off"
             end
+            emptyPortalWaitStart = nil
             continue
         end
 
@@ -1122,6 +1119,7 @@ task.spawn(function()
                 pinataStatus.TextColor3 = Color3.fromRGB(150, 150, 150)
                 pinataLastState = "in_match"
             end
+            emptyPortalWaitStart = nil
             continue
         end
 
@@ -1178,6 +1176,7 @@ task.spawn(function()
             pinataStatus.Text = timerLabel and timerLabel.Text or "Жду информацию о пеньяте..."
             pinataStatus.TextColor3 = Color3.fromRGB(180, 180, 220)
             pinataLastState = "wait_event"
+            emptyPortalWaitStart = nil
             continue
         end
 
@@ -1188,6 +1187,7 @@ task.spawn(function()
                 pinataStatus.TextColor3 = Color3.fromRGB(180, 220, 255)
                 pinataLastState = "wait_portals"
             end
+            emptyPortalWaitStart = nil
             continue
         end
 
@@ -1198,7 +1198,26 @@ task.spawn(function()
                 pinataStatus.TextColor3 = Color3.fromRGB(255, 180, 80)
                 pinataLastState = "wait_open"
             end
+            emptyPortalWaitStart = nil
             continue
+        end
+
+        -- НОВАЯ ЛОГИКА: Ждем 10 сек, если портал пустой
+        if bestCount == 0 then
+            if not emptyPortalWaitStart then
+                emptyPortalWaitStart = tick()
+                pinataStatus.Text = "Порталы пусты. Ждем людей (10 сек)..."
+                pinataStatus.TextColor3 = Color3.fromRGB(255, 200, 100)
+            elseif tick() - emptyPortalWaitStart < 10 then
+                pinataStatus.Text = ("Ждем заполнения: %.1f / 10 сек..."):format(tick() - emptyPortalWaitStart)
+                pinataStatus.TextColor3 = Color3.fromRGB(255, 200, 100)
+                continue
+            else
+                pinataStatus.Text = "10 сек прошло, заходим в пустой портал..."
+                pinataStatus.TextColor3 = Color3.fromRGB(100, 255, 100)
+            end
+        else
+            emptyPortalWaitStart = nil
         end
 
         local targetPart = bestPortal:FindFirstChildWhichIsA("BasePart")
@@ -1218,6 +1237,7 @@ task.spawn(function()
             triggerPrompt(prompt)
             task.wait(6)
             pinataLastState = ""
+            emptyPortalWaitStart = nil
         end
     end
 end)
