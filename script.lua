@@ -1,5 +1,5 @@
 -- ============================================================
--- Sorcerer TD | Premium Hub v4.2 (Auto-Restart on Death)
+-- Sorcerer TD | Premium Hub v4.3 (Smart Portal + Auto-Restart)
 -- ============================================================
 local Players = game:GetService("Players")
 local Workspace = game:GetService("Workspace")
@@ -26,7 +26,7 @@ local SETTINGS_FILE = "SorcererTD_Settings.json"
 local DefaultSettings = {
     PinataState = false,
     AutoStartState = false,
-    AutoRestartState = false, -- НОВАЯ НАСТРОЙКА
+    AutoRestartState = false,
     Scale = 1,
     PosX = 0.5, PosXOffset = -240,
     PosY = 0.5, PosYOffset = -160
@@ -43,9 +43,7 @@ pcall(function()
 end)
 
 local function saveSettings()
-    pcall(function()
-        writefile(SETTINGS_FILE, HttpService:JSONEncode(Settings))
-    end)
+    pcall(function() writefile(SETTINGS_FILE, HttpService:JSONEncode(Settings)) end)
 end
 
 --// ================== 1. ОСНОВА ==================
@@ -95,7 +93,7 @@ local Title = Instance.new("TextLabel")
 Title.Size = UDim2.new(1, -100, 1, 0)
 Title.Position = UDim2.new(0, 20, 0, 0)
 Title.BackgroundTransparency = 1
-Title.Text = "Sorcerer Hub | v4.2"
+Title.Text = "Sorcerer Hub | v4.3"
 Title.TextColor3 = Color3.fromRGB(255, 255, 255)
 Title.TextSize = 16
 Title.Font = Enum.Font.GothamBold
@@ -129,7 +127,7 @@ CloseBtn.ZIndex = 2
 CloseBtn.Parent = TopBar
 Instance.new("UICorner", CloseBtn).CornerRadius = UDim.new(0, 6)
 
---// ================== 3. САЙДБАР ==================
+--// ================== 3. САЙДБАР И КОНТЕНТ ==================
 local Sidebar = Instance.new("Frame")
 Sidebar.Size = UDim2.new(0, 130, 1, -60)
 Sidebar.Position = UDim2.new(0, 10, 0, 50)
@@ -139,7 +137,6 @@ Sidebar.BorderSizePixel = 0
 Sidebar.Parent = MainFrame
 Instance.new("UICorner", Sidebar).CornerRadius = UDim.new(0, 8)
 
---// ================== 4. КОНТЕНТ ==================
 local ContentArea = Instance.new("Frame")
 ContentArea.Size = UDim2.new(1, -155, 1, -65)
 ContentArea.Position = UDim2.new(0, 145, 0, 50)
@@ -164,7 +161,7 @@ local function createTab(name)
     return Page
 end
 
---// ================== 5. ЭЛЕМЕНТЫ UI ==================
+--// ================== 4. ЭЛЕМЕНТЫ UI ==================
 local function createCard(parent, titleText, height)
     local Card = Instance.new("Frame")
     Card.Size = UDim2.new(1, -10, 0, height)
@@ -210,7 +207,7 @@ local function createBtn(parent, text, pos, size)
     return btn
 end
 
---// ================== 6. ВКЛАДКИ ==================
+--// ================== 5. ВКЛАДКИ ==================
 local currentTab = nil
 local tabButtons = {}
 
@@ -257,11 +254,11 @@ addTabButton("Farm")
 addTabButton("Map")
 addTabButton("Settings")
 
---// ================== 7. НАПОЛНЕНИЕ (FARM) ==================
+--// ================== 6. НАПОЛНЕНИЕ (FARM) ==================
 local farmPage = Tabs["Farm"]
-local pinataCard = createCard(farmPage, "Авто-Пеньята (Ивент)", 70)
+local pinataCard = createCard(farmPage, "Авто-Пеньята (Умный поиск)", 70)
 local pinataAutoState = Settings.PinataState
-local pinataBtn = createBtn(pinataCard, "ВЫКЛ", UDim2.new(0, 15, 0, 35), UDim2.new(0, 120, 0, 28))
+local pinataBtn = createBtn(pinataCard, "ВЫКЛ", UDim2.new(0, 15, 0, 35), UDim2.new(0, 150, 0, 28))
 
 local function updatePinataBtn()
     if pinataAutoState then
@@ -274,7 +271,7 @@ local function updatePinataBtn()
 end
 updatePinataBtn()
 
---// ================== 8. НАПОЛНЕНИЕ (MAP) ==================
+--// ================== 7. НАПОЛНЕНИЕ (MAP) ==================
 local mapPage = Tabs["Map"]
 local modeCard = createCard(mapPage, "Быстрый телепорт", 110)
 local disBtn = createBtn(modeCard, "Disaster", UDim2.new(0, 15, 0, 35), UDim2.new(0, 100, 0, 28))
@@ -296,7 +293,6 @@ local function updateAutoStartBtn()
 end
 updateAutoStartBtn()
 
--- НОВАЯ КАРТОЧКА: АВТО-РЕСТАРТ
 local restartCard = createCard(mapPage, "Авто-Рестарт (Выход в лобби)", 70)
 local autoRestartState = Settings.AutoRestartState
 local autoRestartBtn = createBtn(restartCard, "ВЫКЛ", UDim2.new(0, 15, 0, 35), UDim2.new(0, 120, 0, 28))
@@ -315,7 +311,7 @@ updateAutoRestartBtn()
 local exitCard = createCard(mapPage, "Управление сервером", 70)
 local leaveBtn = createBtn(exitCard, "В лобби (Ре-джойн)", UDim2.new(0, 15, 0, 35), UDim2.new(0, 140, 0, 28))
 
---// ================== 9. НАПОЛНЕНИЕ (SETTINGS) ==================
+--// ================== 8. НАПОЛНЕНИЕ (SETTINGS) ==================
 local settingsPage = Tabs["Settings"]
 local scaleCard = createCard(settingsPage, "Масштаб интерфейса", 80)
 local scaleLabel = Instance.new("TextLabel")
@@ -331,13 +327,12 @@ scaleLabel.Parent = scaleCard
 local minusBtn = createBtn(scaleCard, "-", UDim2.new(0, 15, 0, 35), UDim2.new(0, 35, 0, 28))
 local plusBtn = createBtn(scaleCard, "+", UDim2.new(0, 60, 0, 35), UDim2.new(0, 35, 0, 28))
 
---// ================== 10. ЛОГИКА СОХРАНЕНИЯ ==================
+--// ================== 9. ЛОГИКА СОХРАНЕНИЯ ==================
 local function updateScale()
     scaleLabel.Text = tostring(math.floor(Settings.Scale * 100)) .. "%"
     MainFrame.Size = UDim2.new(0, 480 * Settings.Scale, 0, 320 * Settings.Scale)
     saveSettings()
 end
-
 minusBtn.MouseButton1Click:Connect(function() if Settings.Scale > 0.6 then Settings.Scale = Settings.Scale - 0.1; updateScale() end end)
 plusBtn.MouseButton1Click:Connect(function() if Settings.Scale < 1.5 then Settings.Scale = Settings.Scale + 0.1; updateScale() end end)
 
@@ -347,14 +342,12 @@ pinataBtn.MouseButton1Click:Connect(function()
     updatePinataBtn()
     saveSettings()
 end)
-
 autoStartBtn.MouseButton1Click:Connect(function()
     autoStartState = not autoStartState
     Settings.AutoStartState = autoStartState
     updateAutoStartBtn()
     saveSettings()
 end)
-
 autoRestartBtn.MouseButton1Click:Connect(function()
     autoRestartState = not autoRestartState
     Settings.AutoRestartState = autoRestartState
@@ -362,7 +355,7 @@ autoRestartBtn.MouseButton1Click:Connect(function()
     saveSettings()
 end)
 
---// ================== 11. ИГРОВАЯ ЛОГИКА ==================
+--// ================== 10. ИГРОВАЯ ЛОГИКА ==================
 local function teleportTo(pos)
     local char = LocalPlayer.Character
     if char and char:FindFirstChild("HumanoidRootPart") then
@@ -372,37 +365,71 @@ local function teleportTo(pos)
     return false
 end
 
-local function holdE()
-    pcall(function()
-        VirtualInputManager:SendKeyEvent(true, Enum.KeyCode.E, false, game)
-        task.wait(1.5)
-        VirtualInputManager:SendKeyEvent(false, Enum.KeyCode.E, false, game)
-    end)
+-- УМНЫЙ ПОИСК ПОРТАЛА
+local function getBestPortal()
+    local tpFolder = Workspace:FindFirstChild("PinataTeleporters")
+    if not tpFolder then return nil end
+
+    local bestPortal = nil
+    local highestCount = -1
+
+    for _, portal in ipairs(tpFolder:GetChildren()) do
+        if portal:IsA("Model") then
+            local billboard = portal:FindFirstChild("Billboard")
+            local gui = billboard and billboard:FindFirstChild("BillboardGui")
+            local textLabel = gui and gui:FindFirstChild("PlayerCount")
+            
+            if textLabel and textLabel:IsA("TextLabel") then
+                -- Текст выглядит как "3/10". Вытаскиваем цифры.
+                local currentStr, maxStr = string.match(textLabel.Text, "(%d+)/(%d+)")
+                if currentStr and maxStr then
+                    local current = tonumber(currentStr)
+                    local max = tonumber(maxStr)
+                    
+                    -- Нам нужен портал, где есть место (current < max)
+                    -- И где игроков больше, чем в предыдущем лучшем варианте
+                    if current < max and current > highestCount then
+                        highestCount = current
+                        bestPortal = portal
+                    end
+                end
+            end
+        end
+    end
+    return bestPortal, highestCount
 end
 
 -- ЦИКЛ АВТО-ПЕНЬЯТЫ
 task.spawn(function()
-    while task.wait(1) do
+    while task.wait(3) do
         if pinataAutoState then
-            local tpFolder = Workspace:FindFirstChild("PinataTeleporters")
-            local targetPos = nil
-            if tpFolder then
-                for _, obj in ipairs(tpFolder:GetDescendants()) do
-                    if obj:IsA("BasePart") then targetPos = obj.Position break end
+            local bestPortal, count = getBestPortal()
+            
+            if bestPortal then
+                -- Находим точку для телепорта и сам промпт (кнопку взаимодействия)
+                local targetPart = bestPortal:FindFirstChildWhichIsA("BasePart")
+                local prompt = bestPortal:FindFirstChildWhichIsA("ProximityPrompt", true)
+                
+                if targetPart then
+                    teleportTo(targetPart.Position)
+                    task.wait(0.8) -- Ждем, пока персонаж долетит
+                    
+                    if prompt then
+                        -- fireproximityprompt - это лучший способ нажать кнопку Е через скрипт
+                        pcall(function()
+                            fireproximityprompt(prompt)
+                        end)
+                    else
+                        -- Если промпта нет, жмем E вручную
+                        pcall(function()
+                            VirtualInputManager:SendKeyEvent(true, Enum.KeyCode.E, false, game)
+                            task.wait(0.5)
+                            VirtualInputManager:SendKeyEvent(false, Enum.KeyCode.E, false, game)
+                        end)
+                    end
+                    
+                    task.wait(5) -- Ждем, чтобы не спамить
                 end
-            end
-            if not targetPos then
-                local pinata = Workspace:FindFirstChild("Piniata")
-                if pinata then
-                    local mainPart = pinata:FindFirstChildWhichIsA("BasePart")
-                    if mainPart then targetPos = mainPart.Position end
-                end
-            end
-            if targetPos then
-                teleportTo(targetPos)
-                task.wait(0.5)
-                holdE()
-                task.wait(2)
             end
         end
     end
@@ -414,13 +441,12 @@ local function setupCharacter(char)
     if humanoid then
         humanoid.Died:Connect(function()
             if autoRestartState then
-                task.wait(5) -- Ждем экран смерти
+                task.wait(5)
                 TeleportService:Teleport(game.PlaceId, LocalPlayer)
             end
         end)
     end
 end
-
 if LocalPlayer.Character then setupCharacter(LocalPlayer.Character) end
 LocalPlayer.CharacterAdded:Connect(setupCharacter)
 
@@ -451,7 +477,7 @@ leaveBtn.MouseButton1Click:Connect(function()
     TeleportService:Teleport(game.PlaceId, LocalPlayer)
 end)
 
---// ================== 12. ПЕРЕТАСКИВАНИЕ И СКРЫТИЕ ==================
+--// ================== 11. ПЕРЕТАСКИВАНИЕ И СКРЫТИЕ ==================
 local function makeDraggable(frame, dragFrame)
     local dragging, dragInput, dragStart, startPos
     dragFrame.InputBegan:Connect(function(input)
