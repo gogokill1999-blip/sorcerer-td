@@ -1,9 +1,9 @@
 -- ============================================================
--- Sorcerer TD | Premium Hub v5.5 (Smart Piñata Wait)
+-- Sorcerer TD | Premium Hub v5.6 (Fix Server Hop Logic)
 -- ============================================================
--- CHANGELOG v5.5:
--- [NEW] Строгая проверка старта пеньяты (ждем текст "Open")
--- [NEW] Задержка 10 секунд перед входом в пустой портал
+-- CHANGELOG v5.6:
+-- [FIX] Скрипт больше не меняет сервер, если есть портал с людьми (снижен порог с 5 до 1)
+-- [FIX] Portal Hop не срабатывает, если в текущем портале уже есть 3+ человека
 -- ============================================================
 
 local Players = game:GetService("Players")
@@ -128,7 +128,7 @@ local Title = Instance.new("TextLabel")
 Title.Size = UDim2.new(1, -100, 1, 0)
 Title.Position = UDim2.new(0, 20, 0, 0)
 Title.BackgroundTransparency = 1
-Title.Text = "Sorcerer Hub | v5.5"
+Title.Text = "Sorcerer Hub | v5.6"
 Title.TextColor3 = Color3.fromRGB(255, 255, 255)
 Title.TextSize = 16
 Title.Font = Enum.Font.GothamBold
@@ -973,11 +973,11 @@ task.spawn(function()
 end)
 
 -- ============================================================
--- ============ SMART AUTO-PINIATA (v5.5) =====================
+-- ============ SMART AUTO-PINIATA (v5.6) =====================
 -- ============================================================
 local pinataRejoinCooldown = 0
 local pinataLastState = ""
-local emptyPortalWaitStart = nil -- Таймер ожидания пустого портала
+local emptyPortalWaitStart = nil
 
 local function getPinataTimerGui()
     local info = Workspace:FindFirstChild("PinataInfo")
@@ -993,7 +993,6 @@ local function getPinataTimerGui()
     return nil
 end
 
--- СТРОГАЯ ПРОВЕРКА: Ждем, пока не появится слово "Open"
 local function isPinataActive()
     local timerLabel = getPinataTimerGui()
     if not timerLabel then return false end 
@@ -1022,7 +1021,8 @@ local function doPinataRejoin()
     task.wait(1.5)
     local best, bestCount = getBestPortal()
     
-    if best and bestCount >= 5 then
+    -- ИСПРАВЛЕНИЕ: Теперь заходим в портал, если там есть ХОТЯ БЫ 1 человек (было >= 5)
+    if best and bestCount > 0 then
         pinataStatus.Text = ("Найден портал с %d игроками!"):format(bestCount)
         pinataStatus.TextColor3 = Color3.fromRGB(100, 255, 100)
         local targetPart = best:FindFirstChildWhichIsA("BasePart")
@@ -1036,6 +1036,7 @@ local function doPinataRejoin()
         end
     end
 
+    -- Если ВООБЩЕ НЕТ людей в порталах (все по 0), тогда меняем сервер
     if mode == "Teleport (новый сервер)" then
         pinataStatus.Text = "Порталов с людьми нет, ищу новый сервер..."
         pinataStatus.TextColor3 = Color3.fromRGB(255, 180, 80)
@@ -1072,10 +1073,11 @@ local function tryPortalHop()
         if curStr then currentCount = tonumber(curStr) end
     end
     
-    if currentCount >= 5 then return false end
+    -- ИСПРАВЛЕНИЕ: Если в нашем портале уже 3+ человека, мы из него НЕ выходим
+    if currentCount >= 3 then return false end
     
     local best, bestCount = getBestPortal()
-    -- Не прыгаем в портал, где тоже 0 людей
+    -- Прыгаем, только если в другом портале людей строго больше, и там есть хотя бы 1 человек
     if best and bestCount > currentCount and bestCount > 0 then
         pinataStatus.Text = ("Переход: %d -> %d игр..."):format(currentCount, bestCount)
         pinataStatus.TextColor3 = Color3.fromRGB(255, 100, 255)
@@ -1131,6 +1133,7 @@ task.spawn(function()
         local ptGui = pg and pg:FindFirstChild("PinataTeleport")
         local inPortal = ptGui and ptGui.Enabled
 
+        -- Авто-реджойн срабатывает только если мы НЕ в портале
         if not inPortal and autoRejoinState and Settings.PinataRejoinMode ~= "Wait (ничего не делать)" and pcount < minP and now > pinataRejoinCooldown then
             pinataStatus.Text = ("Сервер пустой (%d/%d), ищу другой..."):format(pcount, minP)
             pinataStatus.TextColor3 = Color3.fromRGB(255, 180, 80)
@@ -1153,7 +1156,8 @@ task.spawn(function()
                     if curStr then currentCount = tonumber(curStr) end
                 end
                 
-                if autoRejoinState and currentCount < 5 and now > pinataRejoinCooldown then
+                -- ИСПРАВЛЕНИЕ: Выходим из портала, только если там реально пусто (меньше 3 человек)
+                if autoRejoinState and currentCount < 3 and now > pinataRejoinCooldown then
                     pinataRejoinCooldown = now + 30
                     pinataStatus.Text = ("В портале мало людей (%d), ищу другой..."):format(currentCount)
                     pinataStatus.TextColor3 = Color3.fromRGB(255, 180, 80)
@@ -1202,7 +1206,6 @@ task.spawn(function()
             continue
         end
 
-        -- НОВАЯ ЛОГИКА: Ждем 10 сек, если портал пустой
         if bestCount == 0 then
             if not emptyPortalWaitStart then
                 emptyPortalWaitStart = tick()
