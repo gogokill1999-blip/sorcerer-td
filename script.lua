@@ -1,5 +1,5 @@
 -- ============================================================
--- Sorcerer TD | Premium Hub v4.4 (Smart Portal + Visibility Check)
+-- Sorcerer TD | Premium Hub v4.3 (Smart Portal + Auto-Restart)
 -- ============================================================
 local Players = game:GetService("Players")
 local Workspace = game:GetService("Workspace")
@@ -12,6 +12,7 @@ local LocalPlayer = Players.LocalPlayer
 
 local SCRIPT_URL = "https://raw.githubusercontent.com/gogokill1999-blip/sorcerer-td/main/script.lua"
 
+-- Авто-загрузка при телепорте
 pcall(function()
     queue_on_teleport(string.format('loadstring(game:HttpGet("%s"))()', SCRIPT_URL))
 end)
@@ -23,8 +24,12 @@ if old then old:Destroy() end
 --// ================== 0. СИСТЕМА СОХРАНЕНИЙ ==================
 local SETTINGS_FILE = "SorcererTD_Settings.json"
 local DefaultSettings = {
-    PinataState = false, AutoStartState = false, AutoRestartState = false,
-    Scale = 1, PosX = 0.5, PosXOffset = -240, PosY = 0.5, PosYOffset = -160
+    PinataState = false,
+    AutoStartState = false,
+    AutoRestartState = false,
+    Scale = 1,
+    PosX = 0.5, PosXOffset = -240,
+    PosY = 0.5, PosYOffset = -160
 }
 
 local Settings = DefaultSettings
@@ -77,7 +82,10 @@ TopBarFix.BorderSizePixel = 0
 TopBarFix.Parent = TopBar
 
 local TopGradient = Instance.new("UIGradient")
-TopGradient.Color = ColorSequence.new({ ColorSequenceKeypoint.new(0, Color3.fromRGB(100, 70, 200)), ColorSequenceKeypoint.new(1, Color3.fromRGB(40, 40, 60)) })
+TopGradient.Color = ColorSequence.new({
+    ColorSequenceKeypoint.new(0, Color3.fromRGB(100, 70, 200)),
+    ColorSequenceKeypoint.new(1, Color3.fromRGB(40, 40, 60))
+})
 TopGradient.Rotation = 45
 TopGradient.Parent = TopBar
 
@@ -85,7 +93,7 @@ local Title = Instance.new("TextLabel")
 Title.Size = UDim2.new(1, -100, 1, 0)
 Title.Position = UDim2.new(0, 20, 0, 0)
 Title.BackgroundTransparency = 1
-Title.Text = "Sorcerer Hub | v4.4"
+Title.Text = "Sorcerer Hub | v4.3"
 Title.TextColor3 = Color3.fromRGB(255, 255, 255)
 Title.TextSize = 16
 Title.Font = Enum.Font.GothamBold
@@ -163,6 +171,7 @@ local function createCard(parent, titleText, height)
     Card.Parent = parent
     Instance.new("UICorner", Card).CornerRadius = UDim.new(0, 8)
     Instance.new("UIStroke", Card).Color = Color3.fromRGB(70, 70, 100)
+    
     local CardTitle = Instance.new("TextLabel")
     CardTitle.Size = UDim2.new(1, -20, 0, 25)
     CardTitle.Position = UDim2.new(0, 15, 0, 5)
@@ -188,9 +197,12 @@ local function createBtn(parent, text, pos, size)
     btn.Parent = parent
     Instance.new("UICorner", btn).CornerRadius = UDim.new(0, 6)
     Instance.new("UIStroke", btn).Color = Color3.fromRGB(80, 80, 110)
+    
     btn.MouseEnter:Connect(function() btn.BackgroundColor3 = Color3.fromRGB(75, 75, 100) end)
     btn.MouseLeave:Connect(function() 
-        if btn.BackgroundColor3 ~= Color3.fromRGB(40, 150, 60) and btn.BackgroundColor3 ~= Color3.fromRGB(150, 50, 50) then btn.BackgroundColor3 = Color3.fromRGB(55, 55, 75) end
+        if btn.BackgroundColor3 ~= Color3.fromRGB(40, 150, 60) and btn.BackgroundColor3 ~= Color3.fromRGB(150, 50, 50) then
+            btn.BackgroundColor3 = Color3.fromRGB(55, 55, 75) 
+        end
     end)
     return btn
 end
@@ -202,8 +214,13 @@ local tabButtons = {}
 local function switchTab(name)
     for tName, page in pairs(Tabs) do page.Visible = (tName == name) end
     for tName, btn in pairs(tabButtons) do
-        if tName == name then btn.BackgroundColor3 = Color3.fromRGB(60, 50, 90); btn.TextColor3 = Color3.fromRGB(255, 255, 255)
-        else btn.BackgroundColor3 = Color3.fromRGB(25, 25, 35); btn.TextColor3 = Color3.fromRGB(150, 150, 160) end
+        if tName == name then
+            btn.BackgroundColor3 = Color3.fromRGB(60, 50, 90)
+            btn.TextColor3 = Color3.fromRGB(255, 255, 255)
+        else
+            btn.BackgroundColor3 = Color3.fromRGB(25, 25, 35)
+            btn.TextColor3 = Color3.fromRGB(150, 150, 160)
+        end
     end
     currentTab = name
 end
@@ -219,7 +236,12 @@ local function addTabButton(name)
     btn.TextSize = 13
     btn.Parent = Sidebar
     local layout = Sidebar:FindFirstChildOfClass("UIListLayout")
-    if not layout then layout = Instance.new("UIListLayout"); layout.SortOrder = Enum.SortOrder.LayoutOrder; layout.Padding = UDim.new(0, 5); layout.Parent = Sidebar end
+    if not layout then
+        layout = Instance.new("UIListLayout")
+        layout.SortOrder = Enum.SortOrder.LayoutOrder
+        layout.Padding = UDim.new(0, 5)
+        layout.Parent = Sidebar
+    end
     btn.LayoutOrder = #tabButtons + 1
     Instance.new("UICorner", btn).CornerRadius = UDim.new(0, 6)
     tabButtons[name] = btn
@@ -234,24 +256,18 @@ addTabButton("Settings")
 
 --// ================== 6. НАПОЛНЕНИЕ (FARM) ==================
 local farmPage = Tabs["Farm"]
-local pinataCard = createCard(farmPage, "Авто-Пеньята (Умный поиск)", 100)
+local pinataCard = createCard(farmPage, "Авто-Пеньята (Умный поиск)", 70)
 local pinataAutoState = Settings.PinataState
 local pinataBtn = createBtn(pinataCard, "ВЫКЛ", UDim2.new(0, 15, 0, 35), UDim2.new(0, 150, 0, 28))
 
-local statusLabel = Instance.new("TextLabel")
-statusLabel.Size = UDim2.new(1, -30, 0, 20)
-statusLabel.Position = UDim2.new(0, 15, 0, 70)
-statusLabel.BackgroundTransparency = 1
-statusLabel.Text = "Ожидание включения..."
-statusLabel.TextColor3 = Color3.fromRGB(150, 150, 170)
-statusLabel.TextSize = 11
-statusLabel.Font = Enum.Font.Gotham
-statusLabel.TextXAlignment = Enum.TextXAlignment.Left
-statusLabel.Parent = pinataCard
-
 local function updatePinataBtn()
-    if pinataAutoState then pinataBtn.Text = "ВКЛ"; pinataBtn.BackgroundColor3 = Color3.fromRGB(40, 150, 60)
-    else pinataBtn.Text = "ВЫКЛ"; pinataBtn.BackgroundColor3 = Color3.fromRGB(150, 50, 50); statusLabel.Text = "Ожидание включения..." end
+    if pinataAutoState then
+        pinataBtn.Text = "ВКЛ"
+        pinataBtn.BackgroundColor3 = Color3.fromRGB(40, 150, 60)
+    else
+        pinataBtn.Text = "ВЫКЛ"
+        pinataBtn.BackgroundColor3 = Color3.fromRGB(150, 50, 50)
+    end
 end
 updatePinataBtn()
 
@@ -265,13 +281,31 @@ local endlessBtn = createBtn(modeCard, "Endless", UDim2.new(0, 15, 0, 70), UDim2
 local autoCard = createCard(mapPage, "Авто-Запуск волн", 70)
 local autoStartState = Settings.AutoStartState
 local autoStartBtn = createBtn(autoCard, "ВЫКЛ", UDim2.new(0, 15, 0, 35), UDim2.new(0, 120, 0, 28))
-local function updateAutoStartBtn() if autoStartState then autoStartBtn.Text = "ВКЛ"; autoStartBtn.BackgroundColor3 = Color3.fromRGB(40, 150, 60) else autoStartBtn.Text = "ВЫКЛ"; autoStartBtn.BackgroundColor3 = Color3.fromRGB(150, 50, 50) end end
+
+local function updateAutoStartBtn()
+    if autoStartState then
+        autoStartBtn.Text = "ВКЛ"
+        autoStartBtn.BackgroundColor3 = Color3.fromRGB(40, 150, 60)
+    else
+        autoStartBtn.Text = "ВЫКЛ"
+        autoStartBtn.BackgroundColor3 = Color3.fromRGB(150, 50, 50)
+    end
+end
 updateAutoStartBtn()
 
 local restartCard = createCard(mapPage, "Авто-Рестарт (Выход в лобби)", 70)
 local autoRestartState = Settings.AutoRestartState
 local autoRestartBtn = createBtn(restartCard, "ВЫКЛ", UDim2.new(0, 15, 0, 35), UDim2.new(0, 120, 0, 28))
-local function updateAutoRestartBtn() if autoRestartState then autoRestartBtn.Text = "ВКЛ"; autoRestartBtn.BackgroundColor3 = Color3.fromRGB(40, 150, 60) else autoRestartBtn.Text = "ВЫКЛ"; autoRestartBtn.BackgroundColor3 = Color3.fromRGB(150, 50, 50) end end
+
+local function updateAutoRestartBtn()
+    if autoRestartState then
+        autoRestartBtn.Text = "ВКЛ"
+        autoRestartBtn.BackgroundColor3 = Color3.fromRGB(40, 150, 60)
+    else
+        autoRestartBtn.Text = "ВЫКЛ"
+        autoRestartBtn.BackgroundColor3 = Color3.fromRGB(150, 50, 50)
+    end
+end
 updateAutoRestartBtn()
 
 local exitCard = createCard(mapPage, "Управление сервером", 70)
@@ -289,6 +323,7 @@ scaleLabel.TextColor3 = Color3.fromRGB(200, 200, 255)
 scaleLabel.Font = Enum.Font.GothamBold
 scaleLabel.TextSize = 14
 scaleLabel.Parent = scaleCard
+
 local minusBtn = createBtn(scaleCard, "-", UDim2.new(0, 15, 0, 35), UDim2.new(0, 35, 0, 28))
 local plusBtn = createBtn(scaleCard, "+", UDim2.new(0, 60, 0, 35), UDim2.new(0, 35, 0, 28))
 
@@ -301,50 +336,61 @@ end
 minusBtn.MouseButton1Click:Connect(function() if Settings.Scale > 0.6 then Settings.Scale = Settings.Scale - 0.1; updateScale() end end)
 plusBtn.MouseButton1Click:Connect(function() if Settings.Scale < 1.5 then Settings.Scale = Settings.Scale + 0.1; updateScale() end end)
 
-pinataBtn.MouseButton1Click:Connect(function() pinataAutoState = not pinataAutoState; Settings.PinataState = pinataAutoState; updatePinataBtn(); saveSettings() end)
-autoStartBtn.MouseButton1Click:Connect(function() autoStartState = not autoStartState; Settings.AutoStartState = autoStartState; updateAutoStartBtn(); saveSettings() end)
-autoRestartBtn.MouseButton1Click:Connect(function() autoRestartState = not autoRestartState; Settings.AutoRestartState = autoRestartState; updateAutoRestartBtn(); saveSettings() end)
+pinataBtn.MouseButton1Click:Connect(function()
+    pinataAutoState = not pinataAutoState
+    Settings.PinataState = pinataAutoState
+    updatePinataBtn()
+    saveSettings()
+end)
+autoStartBtn.MouseButton1Click:Connect(function()
+    autoStartState = not autoStartState
+    Settings.AutoStartState = autoStartState
+    updateAutoStartBtn()
+    saveSettings()
+end)
+autoRestartBtn.MouseButton1Click:Connect(function()
+    autoRestartState = not autoRestartState
+    Settings.AutoRestartState = autoRestartState
+    updateAutoRestartBtn()
+    saveSettings()
+end)
 
 --// ================== 10. ИГРОВАЯ ЛОГИКА ==================
 local function teleportTo(pos)
     local char = LocalPlayer.Character
     if char and char:FindFirstChild("HumanoidRootPart") then
-        char:PivotTo(CFrame.new(pos + Vector3.new(0, 5, 0)))
+        char:PivotTo(CFrame.new(pos + Vector3.new(0, 3, 0)))
         return true
     end
     return false
 end
 
--- УМНЫЙ ПОИСК ПОРТАЛА (С ПРОВЕРКОЙ НА ВИДИМОСТЬ)
+-- УМНЫЙ ПОИСК ПОРТАЛА
 local function getBestPortal()
     local tpFolder = Workspace:FindFirstChild("PinataTeleporters")
-    if not tpFolder then return nil, 0 end
+    if not tpFolder then return nil end
 
     local bestPortal = nil
     local highestCount = -1
 
     for _, portal in ipairs(tpFolder:GetChildren()) do
         if portal:IsA("Model") then
-            -- 1. Проверяем, видим ли сам портал (часть не должна быть прозрачной)
-            local mainPart = portal:FindFirstChildWhichIsA("BasePart")
-            if mainPart and mainPart.Transparency < 0.9 then
-                
-                -- 2. Проверяем, включена ли табличка
-                local billboard = portal:FindFirstChild("Billboard")
-                local gui = billboard and billboard:FindFirstChild("BillboardGui")
-                local textLabel = gui and gui:FindFirstChild("PlayerCount")
-                
-                if gui and gui.Enabled and textLabel and textLabel:IsA("TextLabel") then
-                    local currentStr, maxStr = string.match(textLabel.Text, "(%d+)/(%d+)")
-                    if currentStr and maxStr then
-                        local current = tonumber(currentStr)
-                        local max = tonumber(maxStr)
-                        
-                        -- Ищем, где больше всего людей, но есть свободные места
-                        if current < max and current > highestCount then
-                            highestCount = current
-                            bestPortal = portal
-                        end
+            local billboard = portal:FindFirstChild("Billboard")
+            local gui = billboard and billboard:FindFirstChild("BillboardGui")
+            local textLabel = gui and gui:FindFirstChild("PlayerCount")
+            
+            if textLabel and textLabel:IsA("TextLabel") then
+                -- Текст выглядит как "3/10". Вытаскиваем цифры.
+                local currentStr, maxStr = string.match(textLabel.Text, "(%d+)/(%d+)")
+                if currentStr and maxStr then
+                    local current = tonumber(currentStr)
+                    local max = tonumber(maxStr)
+                    
+                    -- Нам нужен портал, где есть место (current < max)
+                    -- И где игроков больше, чем в предыдущем лучшем варианте
+                    if current < max and current > highestCount then
+                        highestCount = current
+                        bestPortal = portal
                     end
                 end
             end
@@ -355,38 +401,35 @@ end
 
 -- ЦИКЛ АВТО-ПЕНЬЯТЫ
 task.spawn(function()
-    while task.wait(2) do
+    while task.wait(3) do
         if pinataAutoState then
-            statusLabel.Text = "Сканирую порталы..."
-            statusLabel.TextColor3 = Color3.fromRGB(255, 255, 100)
-            
             local bestPortal, count = getBestPortal()
             
             if bestPortal then
+                -- Находим точку для телепорта и сам промпт (кнопку взаимодействия)
                 local targetPart = bestPortal:FindFirstChildWhichIsA("BasePart")
                 local prompt = bestPortal:FindFirstChildWhichIsA("ProximityPrompt", true)
                 
                 if targetPart then
-                    statusLabel.Text = "Телепорт в "..bestPortal.Name.." ("..count.."/10)"
-                    statusLabel.TextColor3 = Color3.fromRGB(100, 255, 100)
-                    
                     teleportTo(targetPart.Position)
-                    task.wait(0.8) 
+                    task.wait(0.8) -- Ждем, пока персонаж долетит
                     
                     if prompt then
-                        pcall(function() fireproximityprompt(prompt) end)
+                        -- fireproximityprompt - это лучший способ нажать кнопку Е через скрипт
+                        pcall(function()
+                            fireproximityprompt(prompt)
+                        end)
                     else
+                        -- Если промпта нет, жмем E вручную
                         pcall(function()
                             VirtualInputManager:SendKeyEvent(true, Enum.KeyCode.E, false, game)
                             task.wait(0.5)
                             VirtualInputManager:SendKeyEvent(false, Enum.KeyCode.E, false, game)
                         end)
                     end
-                    task.wait(4) -- Пауза после захода
+                    
+                    task.wait(5) -- Ждем, чтобы не спамить
                 end
-            else
-                statusLabel.Text = "Активных порталов нет. Жду..."
-                statusLabel.TextColor3 = Color3.fromRGB(255, 100, 100)
             end
         end
     end
@@ -430,7 +473,9 @@ task.spawn(function()
     end
 end)
 
-leaveBtn.MouseButton1Click:Connect(function() TeleportService:Teleport(game.PlaceId, LocalPlayer) end)
+leaveBtn.MouseButton1Click:Connect(function()
+    TeleportService:Teleport(game.PlaceId, LocalPlayer)
+end)
 
 --// ================== 11. ПЕРЕТАСКИВАНИЕ И СКРЫТИЕ ==================
 local function makeDraggable(frame, dragFrame)
@@ -438,23 +483,56 @@ local function makeDraggable(frame, dragFrame)
     dragFrame.InputBegan:Connect(function(input)
         if input.UserInputType == Enum.UserInputType.MouseButton1 or input.UserInputType == Enum.UserInputType.Touch then
             dragging = true; dragStart = input.Position; startPos = frame.Position
-            input.Changed:Connect(function() if input.UserInputState == Enum.UserInputState.End then dragging = false; if frame == MainFrame then Settings.PosX = frame.Position.X.Scale; Settings.PosXOffset = frame.Position.X.Offset; Settings.PosY = frame.Position.Y.Scale; Settings.PosYOffset = frame.Position.Y.Offset; saveSettings() end end end)
+            input.Changed:Connect(function()
+                if input.UserInputState == Enum.UserInputState.End then 
+                    dragging = false 
+                    if frame == MainFrame then
+                        Settings.PosX = frame.Position.X.Scale
+                        Settings.PosXOffset = frame.Position.X.Offset
+                        Settings.PosY = frame.Position.Y.Scale
+                        Settings.PosYOffset = frame.Position.Y.Offset
+                        saveSettings()
+                    end
+                end
+            end)
         end
     end)
-    dragFrame.InputChanged:Connect(function(input) if input.UserInputType == Enum.UserInputType.MouseMovement or input.UserInputType == Enum.UserInputType.Touch then dragInput = input end end)
-    UserInputService.InputChanged:Connect(function(input) if input == dragInput and dragging then local delta = input.Position - dragStart; frame.Position = UDim2.new(startPos.X.Scale, startPos.X.Offset + delta.X, startPos.Y.Scale, startPos.Y.Offset + delta.Y) end end)
+    dragFrame.InputChanged:Connect(function(input)
+        if input.UserInputType == Enum.UserInputType.MouseMovement or input.UserInputType == Enum.UserInputType.Touch then dragInput = input end
+    end)
+    UserInputService.InputChanged:Connect(function(input)
+        if input == dragInput and dragging then
+            local delta = input.Position - dragStart
+            frame.Position = UDim2.new(startPos.X.Scale, startPos.X.Offset + delta.X, startPos.Y.Scale, startPos.Y.Offset + delta.Y)
+        end
+    end)
 end
 makeDraggable(MainFrame, TopBar)
 
 HideBtn.MouseButton1Click:Connect(function()
     MainFrame.Visible = false
     local reopen = Instance.new("TextButton")
-    reopen.Size = UDim2.new(0, 45, 0, 45); reopen.Position = UDim2.new(0, 20, 0.5, -22); reopen.BackgroundColor3 = Color3.fromRGB(30, 30, 45); reopen.Text = "TD"; reopen.TextColor3 = Color3.fromRGB(255, 255, 255); reopen.Font = Enum.Font.GothamBold; reopen.TextSize = 14; reopen.Parent = ScreenGui
-    Instance.new("UICorner", reopen).CornerRadius = UDim.new(1, 0); Instance.new("UIStroke", reopen).Color = Color3.fromRGB(100, 70, 200)
+    reopen.Size = UDim2.new(0, 45, 0, 45)
+    reopen.Position = UDim2.new(0, 20, 0.5, -22)
+    reopen.BackgroundColor3 = Color3.fromRGB(30, 30, 45)
+    reopen.Text = "TD"
+    reopen.TextColor3 = Color3.fromRGB(255, 255, 255)
+    reopen.Font = Enum.Font.GothamBold
+    reopen.TextSize = 14
+    reopen.Parent = ScreenGui
+    Instance.new("UICorner", reopen).CornerRadius = UDim.new(1, 0)
+    Instance.new("UIStroke", reopen).Color = Color3.fromRGB(100, 70, 200)
+    
     makeDraggable(reopen, reopen)
+    
     local startClickPos
     reopen.MouseButton1Down:Connect(function() startClickPos = UserInputService:GetMouseLocation() end)
-    reopen.MouseButton1Click:Connect(function() if (startClickPos - UserInputService:GetMouseLocation()).Magnitude < 10 then MainFrame.Visible = true; reopen:Destroy() end end)
+    reopen.MouseButton1Click:Connect(function()
+        if (startClickPos - UserInputService:GetMouseLocation()).Magnitude < 10 then
+            MainFrame.Visible = true
+            reopen:Destroy()
+        end
+    end)
 end)
 
 CloseBtn.MouseButton1Click:Connect(function() ScreenGui:Destroy() end)
