@@ -1,11 +1,10 @@
 -- ============================================================
--- Sorcerer TD | Premium Hub v5.7 (Smart Piñata Grace Period)
+-- Sorcerer TD | Premium Hub v5.8 (Strict Event Check Fix)
 -- ============================================================
--- CHANGELOG v5.7:
--- [NEW] 30-секундный "карантин": скрипт не меняет сервер, а ждет людей
--- [NEW] Смена сервера срабатывает только если порталы пусты 45 секунд
--- [NEW] Умное ожидание: если в портале мало людей, скрипт подождет их
--- [FIX] Реджойн больше не зацикливается, если на сервере есть хоть 1 игрок
+-- CHANGELOG v5.8:
+-- [FIX] Скрипт больше не меняет сервер, если эвент еще не начался.
+-- [FIX] Убрана ошибочная проверка not isPinataActive() из авто-реджойна.
+-- [FIX] Добавлено строгое ожидание текста "Open" перед любыми действиями.
 -- ============================================================
 
 local Players = game:GetService("Players")
@@ -130,7 +129,7 @@ local Title = Instance.new("TextLabel")
 Title.Size = UDim2.new(1, -100, 1, 0)
 Title.Position = UDim2.new(0, 20, 0, 0)
 Title.BackgroundTransparency = 1
-Title.Text = "Sorcerer Hub | v5.7"
+Title.Text = "Sorcerer Hub | v5.8"
 Title.TextColor3 = Color3.fromRGB(255, 255, 255)
 Title.TextSize = 16
 Title.Font = Enum.Font.GothamBold
@@ -975,7 +974,7 @@ task.spawn(function()
 end)
 
 -- ============================================================
--- ============ SMART AUTO-PINIATA (v5.7) =====================
+-- ============ SMART AUTO-PINIATA (v5.8) =====================
 -- ============================================================
 local pinataRejoinCooldown = 0
 local pinataLastState = ""
@@ -996,10 +995,14 @@ local function getPinataTimerGui()
     return nil
 end
 
+-- ГЛАВНОЕ ИСПРАВЛЕНИЕ: Строгая проверка, что ивент начался ("Open")
 local function isPinataActive()
     local timerLabel = getPinataTimerGui()
     if not timerLabel then return false end 
     local text = timerLabel.Text
+    if string.find(text, "Next") or string.find(text, "in:") then
+        return false
+    end
     if string.find(text, "Open") then
         return true
     end
@@ -1126,6 +1129,23 @@ task.spawn(function()
             continue
         end
 
+        -- ГЛАВНОЕ ИСПРАВЛЕНИЕ: Если эвент не активен (висит таймер), мы НИЧЕГО не делаем и просто ждем.
+        if not isPinataActive() then
+            local timerLabel = getPinataTimerGui()
+            pinataStatus.Text = timerLabel and timerLabel.Text or "Жду информацию о пеньяте..."
+            pinataStatus.TextColor3 = Color3.fromRGB(180, 180, 220)
+            pinataLastState = "wait_event"
+            pinataRushStartTime = nil
+            portalSearchStartTime = nil
+            continue
+        end
+
+        -- Если мы здесь, значит текст "Piñata Rush Open!"
+        if not pinataRushStartTime then
+            pinataRushStartTime = tick()
+        end
+
+        local timeSinceEventStart = tick() - pinataRushStartTime
         local now = tick()
         local minP = tonumber(Settings.PinataMinPlayers) or 15
         local pcount = #Players:GetPlayers()
@@ -1134,8 +1154,8 @@ task.spawn(function()
         local ptGui = pg and pg:FindFirstChild("PinataTeleport")
         local inPortal = ptGui and ptGui.Enabled
 
-        if not inPortal and autoRejoinState and Settings.PinataRejoinMode ~= "Wait (ничего не делать)" and pcount < minP and now > pinataRejoinCooldown and not isPinataActive() then
-            -- Если мы не в портале, событие не активно, и на сервере мало людей, меняем сервер
+        -- Авто-реджойн (срабатывает ТОЛЬКО если ивент уже начался и мы не в портале)
+        if not inPortal and autoRejoinState and Settings.PinataRejoinMode ~= "Wait (ничего не делать)" and pcount < minP and now > pinataRejoinCooldown then
             pinataStatus.Text = ("Сервер пустой (%d/%d), ищу другой..."):format(pcount, minP)
             pinataStatus.TextColor3 = Color3.fromRGB(255, 180, 80)
             pinataRejoinCooldown = now + 30
@@ -1177,22 +1197,6 @@ task.spawn(function()
             end
         end
 
-        if not isPinataActive() then
-            local timerLabel = getPinataTimerGui()
-            pinataStatus.Text = timerLabel and timerLabel.Text or "Жду информацию о пеньяте..."
-            pinataStatus.TextColor3 = Color3.fromRGB(180, 180, 220)
-            pinataLastState = "wait_event"
-            pinataRushStartTime = nil
-            portalSearchStartTime = nil
-            continue
-        end
-
-        if not pinataRushStartTime then
-            pinataRushStartTime = tick()
-        end
-
-        local timeSinceEventStart = tick() - pinataRushStartTime
-
         local tpFolder = Workspace:FindFirstChild("PinataTeleporters")
         if not tpFolder or #tpFolder:GetChildren() == 0 then
             if pinataLastState ~= "wait_portals" then
@@ -1205,7 +1209,6 @@ task.spawn(function()
 
         local bestPortal, bestCount = getBestPortal()
 
-        -- Логика пустых порталов и таймеров
         if not bestPortal or bestCount == 0 then
             portalSearchStartTime = nil
             
@@ -1235,7 +1238,6 @@ task.spawn(function()
             end
         end
 
-        -- Если есть портал с людьми
         if bestCount > 0 then
             if bestCount >= 5 or timeSinceEventStart >= 25 then
                 portalSearchStartTime = nil
