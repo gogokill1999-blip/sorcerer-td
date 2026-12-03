@@ -1,9 +1,11 @@
 -- ============================================================
--- Sorcerer TD | Premium Hub v5.6 (Fix Server Hop Logic)
+-- Sorcerer TD | Premium Hub v5.7 (Smart Piñata Grace Period)
 -- ============================================================
--- CHANGELOG v5.6:
--- [FIX] Скрипт больше не меняет сервер, если есть портал с людьми (снижен порог с 5 до 1)
--- [FIX] Portal Hop не срабатывает, если в текущем портале уже есть 3+ человека
+-- CHANGELOG v5.7:
+-- [NEW] 30-секундный "карантин": скрипт не меняет сервер, а ждет людей
+-- [NEW] Смена сервера срабатывает только если порталы пусты 45 секунд
+-- [NEW] Умное ожидание: если в портале мало людей, скрипт подождет их
+-- [FIX] Реджойн больше не зацикливается, если на сервере есть хоть 1 игрок
 -- ============================================================
 
 local Players = game:GetService("Players")
@@ -128,7 +130,7 @@ local Title = Instance.new("TextLabel")
 Title.Size = UDim2.new(1, -100, 1, 0)
 Title.Position = UDim2.new(0, 20, 0, 0)
 Title.BackgroundTransparency = 1
-Title.Text = "Sorcerer Hub | v5.6"
+Title.Text = "Sorcerer Hub | v5.7"
 Title.TextColor3 = Color3.fromRGB(255, 255, 255)
 Title.TextSize = 16
 Title.Font = Enum.Font.GothamBold
@@ -518,7 +520,7 @@ rejoinModeBox.FocusLost:Connect(function()
     saveSettings()
 end)
 
-local pinataInfo = createLabel(pinataCard, "Smart: ищет портал с людьми, если нет — перезаходит на новый сервер.", UDim2.new(0, 15, 0, 165), UDim2.new(1, -30, 0, 25), Color3.fromRGB(150, 150, 190), 9)
+local pinataInfo = createLabel(pinataCard, "Smart: ждет 30 сек, если пусто - ждет до 45 сек, затем меняет сервер.", UDim2.new(0, 15, 0, 165), UDim2.new(1, -30, 0, 25), Color3.fromRGB(150, 150, 190), 9)
 pinataInfo.TextWrapped = true
 
 local claimCard = createCard(farmPage, "Забрать всё (data-driven)", 95)
@@ -973,11 +975,12 @@ task.spawn(function()
 end)
 
 -- ============================================================
--- ============ SMART AUTO-PINIATA (v5.6) =====================
+-- ============ SMART AUTO-PINIATA (v5.7) =====================
 -- ============================================================
 local pinataRejoinCooldown = 0
 local pinataLastState = ""
-local emptyPortalWaitStart = nil
+local pinataRushStartTime = nil
+local portalSearchStartTime = nil
 
 local function getPinataTimerGui()
     local info = Workspace:FindFirstChild("PinataInfo")
@@ -1021,7 +1024,6 @@ local function doPinataRejoin()
     task.wait(1.5)
     local best, bestCount = getBestPortal()
     
-    -- ИСПРАВЛЕНИЕ: Теперь заходим в портал, если там есть ХОТЯ БЫ 1 человек (было >= 5)
     if best and bestCount > 0 then
         pinataStatus.Text = ("Найден портал с %d игроками!"):format(bestCount)
         pinataStatus.TextColor3 = Color3.fromRGB(100, 255, 100)
@@ -1036,7 +1038,6 @@ local function doPinataRejoin()
         end
     end
 
-    -- Если ВООБЩЕ НЕТ людей в порталах (все по 0), тогда меняем сервер
     if mode == "Teleport (новый сервер)" then
         pinataStatus.Text = "Порталов с людьми нет, ищу новый сервер..."
         pinataStatus.TextColor3 = Color3.fromRGB(255, 180, 80)
@@ -1073,11 +1074,9 @@ local function tryPortalHop()
         if curStr then currentCount = tonumber(curStr) end
     end
     
-    -- ИСПРАВЛЕНИЕ: Если в нашем портале уже 3+ человека, мы из него НЕ выходим
     if currentCount >= 3 then return false end
     
     local best, bestCount = getBestPortal()
-    -- Прыгаем, только если в другом портале людей строго больше, и там есть хотя бы 1 человек
     if best and bestCount > currentCount and bestCount > 0 then
         pinataStatus.Text = ("Переход: %d -> %d игр..."):format(currentCount, bestCount)
         pinataStatus.TextColor3 = Color3.fromRGB(255, 100, 255)
@@ -1111,7 +1110,8 @@ task.spawn(function()
                 pinataStatus.TextColor3 = Color3.fromRGB(180, 180, 220)
                 pinataLastState = "off"
             end
-            emptyPortalWaitStart = nil
+            pinataRushStartTime = nil
+            portalSearchStartTime = nil
             continue
         end
 
@@ -1121,7 +1121,8 @@ task.spawn(function()
                 pinataStatus.TextColor3 = Color3.fromRGB(150, 150, 150)
                 pinataLastState = "in_match"
             end
-            emptyPortalWaitStart = nil
+            pinataRushStartTime = nil
+            portalSearchStartTime = nil
             continue
         end
 
@@ -1133,8 +1134,8 @@ task.spawn(function()
         local ptGui = pg and pg:FindFirstChild("PinataTeleport")
         local inPortal = ptGui and ptGui.Enabled
 
-        -- Авто-реджойн срабатывает только если мы НЕ в портале
-        if not inPortal and autoRejoinState and Settings.PinataRejoinMode ~= "Wait (ничего не делать)" and pcount < minP and now > pinataRejoinCooldown then
+        if not inPortal and autoRejoinState and Settings.PinataRejoinMode ~= "Wait (ничего не делать)" and pcount < minP and now > pinataRejoinCooldown and not isPinataActive() then
+            -- Если мы не в портале, событие не активно, и на сервере мало людей, меняем сервер
             pinataStatus.Text = ("Сервер пустой (%d/%d), ищу другой..."):format(pcount, minP)
             pinataStatus.TextColor3 = Color3.fromRGB(255, 180, 80)
             pinataRejoinCooldown = now + 30
@@ -1156,7 +1157,6 @@ task.spawn(function()
                     if curStr then currentCount = tonumber(curStr) end
                 end
                 
-                -- ИСПРАВЛЕНИЕ: Выходим из портала, только если там реально пусто (меньше 3 человек)
                 if autoRejoinState and currentCount < 3 and now > pinataRejoinCooldown then
                     pinataRejoinCooldown = now + 30
                     pinataStatus.Text = ("В портале мало людей (%d), ищу другой..."):format(currentCount)
@@ -1170,6 +1170,8 @@ task.spawn(function()
                     pinataStatus.Text = "Ожидание: " .. (timerLbl and timerLbl.Text or "...")
                     pinataStatus.TextColor3 = Color3.fromRGB(100, 255, 100)
                     pinataLastState = "in_portal_wait"
+                    pinataRushStartTime = nil
+                    portalSearchStartTime = nil
                     continue
                 end
             end
@@ -1180,9 +1182,16 @@ task.spawn(function()
             pinataStatus.Text = timerLabel and timerLabel.Text or "Жду информацию о пеньяте..."
             pinataStatus.TextColor3 = Color3.fromRGB(180, 180, 220)
             pinataLastState = "wait_event"
-            emptyPortalWaitStart = nil
+            pinataRushStartTime = nil
+            portalSearchStartTime = nil
             continue
         end
+
+        if not pinataRushStartTime then
+            pinataRushStartTime = tick()
+        end
+
+        local timeSinceEventStart = tick() - pinataRushStartTime
 
         local tpFolder = Workspace:FindFirstChild("PinataTeleporters")
         if not tpFolder or #tpFolder:GetChildren() == 0 then
@@ -1191,56 +1200,78 @@ task.spawn(function()
                 pinataStatus.TextColor3 = Color3.fromRGB(180, 220, 255)
                 pinataLastState = "wait_portals"
             end
-            emptyPortalWaitStart = nil
             continue
         end
 
         local bestPortal, bestCount = getBestPortal()
-        if not bestPortal then
-            if pinataLastState ~= "wait_open" then
-                pinataStatus.Text = "Все порталы заняты, жду..."
-                pinataStatus.TextColor3 = Color3.fromRGB(255, 180, 80)
-                pinataLastState = "wait_open"
-            end
-            emptyPortalWaitStart = nil
-            continue
-        end
 
-        if bestCount == 0 then
-            if not emptyPortalWaitStart then
-                emptyPortalWaitStart = tick()
-                pinataStatus.Text = "Порталы пусты. Ждем людей (10 сек)..."
+        -- Логика пустых порталов и таймеров
+        if not bestPortal or bestCount == 0 then
+            portalSearchStartTime = nil
+            
+            if timeSinceEventStart < 30 then
+                pinataStatus.Text = ("Порталы пусты. Ищем людей... (запрет смены сервера: %d сек)"):format(math.ceil(30 - timeSinceEventStart))
                 pinataStatus.TextColor3 = Color3.fromRGB(255, 200, 100)
-            elseif tick() - emptyPortalWaitStart < 10 then
-                pinataStatus.Text = ("Ждем заполнения: %.1f / 10 сек..."):format(tick() - emptyPortalWaitStart)
-                pinataStatus.TextColor3 = Color3.fromRGB(255, 200, 100)
+                task.wait(1)
                 continue
+            elseif timeSinceEventStart >= 45 then
+                if autoRejoinState and Settings.PinataRejoinMode ~= "Wait (ничего не делать)" then
+                    pinataStatus.Text = "45 сек прошло, порталы пусты. Меняем сервер..."
+                    pinataStatus.TextColor3 = Color3.fromRGB(255, 100, 100)
+                    pinataRejoinCooldown = tick() + 30
+                    doPinataRejoin()
+                    task.wait(20)
+                    continue
+                else
+                    pinataStatus.Text = "Порталы пусты, но авто-реджойн выключен."
+                    task.wait(1)
+                    continue
+                end
             else
-                pinataStatus.Text = "10 сек прошло, заходим в пустой портал..."
-                pinataStatus.TextColor3 = Color3.fromRGB(100, 255, 100)
+                pinataStatus.Text = ("Нет игроков. Смена сервера через %d сек..."):format(math.ceil(45 - timeSinceEventStart))
+                pinataStatus.TextColor3 = Color3.fromRGB(255, 200, 100)
+                task.wait(1)
+                continue
             end
-        else
-            emptyPortalWaitStart = nil
         end
 
-        local targetPart = bestPortal:FindFirstChildWhichIsA("BasePart")
-        local prompt = bestPortal:FindFirstChildWhichIsA("ProximityPrompt", true)
-        local char = LocalPlayer.Character
-        local hrp = char and char:FindFirstChild("HumanoidRootPart")
-
-        if targetPart and hrp then
-            pinataStatus.Text = ("Вход в портал (%d игр.)..."):format(bestCount or 0)
-            pinataStatus.TextColor3 = Color3.fromRGB(100, 255, 100)
-            pinataLastState = "teleporting"
-
-            if (hrp.Position - targetPart.Position).Magnitude > 15 then
-                teleportTo(targetPart.Position)
-                task.wait(1.5)
+        -- Если есть портал с людьми
+        if bestCount > 0 then
+            if bestCount >= 5 or timeSinceEventStart >= 25 then
+                portalSearchStartTime = nil
+            else
+                if not portalSearchStartTime then
+                    portalSearchStartTime = tick()
+                end
+                local waitTime = tick() - portalSearchStartTime
+                if waitTime < 10 then
+                    pinataStatus.Text = ("Ждем заполнения (%.0f/10 сек) - %d игр. в лучшем портале"):format(waitTime, bestCount)
+                    pinataStatus.TextColor3 = Color3.fromRGB(200, 255, 100)
+                    task.wait(1)
+                    continue
+                end
             end
-            triggerPrompt(prompt)
-            task.wait(6)
-            pinataLastState = ""
-            emptyPortalWaitStart = nil
+
+            local targetPart = bestPortal:FindFirstChildWhichIsA("BasePart")
+            local prompt = bestPortal:FindFirstChildWhichIsA("ProximityPrompt", true)
+            local char = LocalPlayer.Character
+            local hrp = char and char:FindFirstChild("HumanoidRootPart")
+
+            if targetPart and hrp then
+                pinataStatus.Text = ("Вход в портал (%d игр.)..."):format(bestCount)
+                pinataStatus.TextColor3 = Color3.fromRGB(100, 255, 100)
+                pinataLastState = "teleporting"
+
+                if (hrp.Position - targetPart.Position).Magnitude > 15 then
+                    teleportTo(targetPart.Position)
+                    task.wait(1.5)
+                end
+                triggerPrompt(prompt)
+                task.wait(6)
+                pinataLastState = ""
+                pinataRushStartTime = nil
+                portalSearchStartTime = nil
+            end
         end
     end
 end)
