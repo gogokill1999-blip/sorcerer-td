@@ -1,12 +1,10 @@
 -- ============================================================
--- Sorcerer TD | Premium Hub v5.0 (Delta Safe + Smart Hopping)
+-- Sorcerer TD | Premium Hub v5.2 (Smart Rejoin + Portal Hop)
 -- ============================================================
--- CHANGELOG v5.0:
--- [FIX] Delta Crash: Убраны тяжелые циклы GetDescendants в Auto-Piniata
--- [NEW] Smart Portal Hopping: Переход в портал с большим онлайном за < 5 сек до старта
--- [NEW] Точные пути к ГУИ ожидания портала (PlayerGui.PinataTeleport)
--- [FIX] Auto-Rejoin: Надежный выход через Leave + Teleport
--- [UI] Умные селекторы (выпадающие списки) для всех полей ввода
+-- CHANGELOG v5.2:
+-- [NEW] Умный реджойн: при малом онлайне сначала ищет портал с людьми (>=5)
+-- [NEW] Если порталов нет, делает полный перезаход на новый сервер
+-- [FIX] Реджойн не срабатывает, пока мы находимся внутри портала
 -- ============================================================
 
 local Players = game:GetService("Players")
@@ -129,7 +127,7 @@ local Title = Instance.new("TextLabel")
 Title.Size = UDim2.new(1, -100, 1, 0)
 Title.Position = UDim2.new(0, 20, 0, 0)
 Title.BackgroundTransparency = 1
-Title.Text = "Sorcerer Hub | v5.0"
+Title.Text = "Sorcerer Hub | v5.2"
 Title.TextColor3 = Color3.fromRGB(255, 255, 255)
 Title.TextSize = 16
 Title.Font = Enum.Font.GothamBold
@@ -288,7 +286,7 @@ local function createLabel(parent, text, pos, size, color, sz)
     return lbl
 end
 
--- ============ SELECTOR (Модалка) ============
+-- ============ SELECTOR ============
 local function createSelector(getOptions, onPick, title)
     local overlay = Instance.new("Frame")
     overlay.Size = UDim2.new(1, 0, 1, 0)
@@ -436,7 +434,6 @@ local function createInputWithSelector(parent, text, pos, width, placeholder, ge
     return box, arrow
 end
 
--- Инициализация вкладок
 addTabButton("Farm")
 addTabButton("Map")
 addTabButton("Shop")
@@ -446,7 +443,7 @@ addTabButton("Equip")
 addTabButton("Data")
 addTabButton("Settings")
 
--- ============ СПИСКИ ОПЦИЙ ============
+-- ============ СПИСКИ ============
 local CRATE_OPTIONS = {"GoldCrate", "CasinoCrate", "SilverCrate", "BronzeCrate", "EventCrate", "BasicCrate"}
 local SHOP_OPTIONS  = {"CursedScroll", "CursedCrystal", "CasinoCrate"}
 local ANN_OPTIONS   = {"AnniversaryCrystals", "AnniversaryScroll"}
@@ -519,7 +516,7 @@ rejoinModeBox.FocusLost:Connect(function()
     saveSettings()
 end)
 
-local pinataInfo = createLabel(pinataCard, "Smart: ждет порталы, есть свободные места. Teleport = ищет живой сервер.", UDim2.new(0, 15, 0, 165), UDim2.new(1, -30, 0, 25), Color3.fromRGB(150, 150, 190), 9)
+local pinataInfo = createLabel(pinataCard, "Smart: ищет портал с людьми, если нет — перезаходит на новый сервер.", UDim2.new(0, 15, 0, 165), UDim2.new(1, -30, 0, 25), Color3.fromRGB(150, 150, 190), 9)
 pinataInfo.TextWrapped = true
 
 local claimCard = createCard(farmPage, "Забрать всё (data-driven)", 95)
@@ -756,6 +753,27 @@ local function buildChunks()
     end
 end
 
+refreshDataBtn.MouseButton1Click:Connect(function()
+    dataInfoLabel.Text = "Загружаю..."
+    task.spawn(function()
+        if refreshData() then
+            dataInfoLabel.Text = "Данные обновлены."
+            buildChunks()
+            updateCodesDisplay()
+            renderTowersList()
+        else
+            dataInfoLabel.Text = "Не удалось получить данные"
+        end
+    end)
+end)
+copyAllBtn.MouseButton1Click:Connect(function()
+    if not CachedData then return end
+    local json = HttpService:JSONEncode(CachedData)
+    pcall(setclipboard, json)
+    dataInfoLabel.Text = ("✓ Всё: %d символов"):format(#json)
+    buildChunks()
+end)
+
 -- ============ SETTINGS TAB ============
 local settingsPage = Tabs["Settings"]
 local scaleCard = createCard(settingsPage, "Масштаб", 80)
@@ -819,7 +837,7 @@ local function triggerPrompt(prompt)
 end
 
 -- ============================================================
--- ============ SMART AUTO-PINIATA (v5.0) =====================
+-- ============ SMART AUTO-PINIATA (v5.2) =====================
 -- ============================================================
 local pinataRejoinCooldown = 0
 local pinataLastState = ""
@@ -848,15 +866,53 @@ local function isPinataActive()
     return true
 end
 
+-- НОВАЯ ЛОГИКА РЕДЖОЙНА (Сначала портал, потом сервер)
 local function doPinataRejoin()
     local mode = Settings.PinataRejoinMode or "Teleport (новый сервер)"
+
+    -- ШАГ 1: Если мы внутри портала — выходим в лобби
+    local pg = LocalPlayer:FindFirstChild("PlayerGui")
+    local ptGui = pg and pg:FindFirstChild("PinataTeleport")
+    if ptGui and ptGui.Enabled then
+        local leaveBtn = ptGui:FindFirstChild("Leave", true)
+        if leaveBtn and leaveBtn:IsA("TextButton") then
+            pcall(function() leaveBtn:Click() end)
+            pcall(function() firesignal(leaveBtn.MouseButton1Click) end)
+        else
+            if R.Leave then pcall(function() R.Leave:FireServer() end) end
+        end
+        task.wait(2.5) -- Ждём прогрузку лобби
+    end
+
+    -- ШАГ 2: Ищем лучший портал в лобби (>= 5 человек)
+    task.wait(1.5)
+    local best, bestCount = getBestPortal()
+    
+    if best and bestCount >= 5 then
+        pinataStatus.Text = ("Найден портал с %d игроками!"):format(bestCount)
+        pinataStatus.TextColor3 = Color3.fromRGB(100, 255, 100)
+        local targetPart = best:FindFirstChildWhichIsA("BasePart")
+        local prompt = best:FindFirstChildWhichIsA("ProximityPrompt", true)
+        if targetPart and prompt then
+            teleportTo(targetPart.Position)
+            task.wait(1.5)
+            triggerPrompt(prompt)
+            task.wait(5)
+            return true
+        end
+    end
+
+    -- ШАГ 3: Хороших порталов нет — полный реджойн на новый сервер
     if mode == "Teleport (новый сервер)" then
+        pinataStatus.Text = "Порталов с людьми нет, ищу новый сервер..."
+        pinataStatus.TextColor3 = Color3.fromRGB(255, 180, 80)
         if R.Leave then pcall(function() R.Leave:FireServer() end) end
         task.wait(3)
         pcall(function() TeleportService:Teleport(game.PlaceId, LocalPlayer) end)
         return true
     elseif mode == "Leave (лобби)" then
-        if R.Leave then pcall(function() R.Leave:FireServer() end) return true end
+        if R.Leave then pcall(function() R.Leave:FireServer() end) end
+        return true
     end
     return false
 end
@@ -928,9 +984,14 @@ task.spawn(function()
         local now = tick()
         local minP = tonumber(Settings.PinataMinPlayers) or 15
         local pcount = #Players:GetPlayers()
+        
+        local pg = LocalPlayer:FindFirstChild("PlayerGui")
+        local ptGui = pg and pg:FindFirstChild("PinataTeleport")
+        local inPortal = ptGui and ptGui.Enabled
 
-        if autoRejoinState and Settings.PinataRejoinMode ~= "Wait (ничего не делать)" and pcount < minP and now > pinataRejoinCooldown then
-            pinataStatus.Text = ("Реджойн: %d/%d игроков..."):format(pcount, minP)
+        -- 1. Проверка авто-реджойна (только если мы НЕ в портале)
+        if not inPortal and autoRejoinState and Settings.PinataRejoinMode ~= "Wait (ничего не делать)" and pcount < minP and now > pinataRejoinCooldown then
+            pinataStatus.Text = ("Сервер пустой (%d/%d), ищу другой..."):format(pcount, minP)
             pinataStatus.TextColor3 = Color3.fromRGB(255, 180, 80)
             pinataRejoinCooldown = now + 30
             pinataLastState = "rejoining"
@@ -939,23 +1000,39 @@ task.spawn(function()
             continue
         end
 
-        local pg = LocalPlayer:FindFirstChild("PlayerGui")
-        local ptGui = pg and pg:FindFirstChild("PinataTeleport")
-        
-        if ptGui and ptGui.Enabled then
+        -- 2. Мы в портале?
+        if inPortal then
             if tryPortalHop() then
                 task.wait(3)
                 continue
             else
-                local progressBar = ptGui:FindFirstChild("ProgressBar", true)
-                local timerLbl = progressBar and progressBar:FindFirstChild("Title")
-                pinataStatus.Text = "Ожидание: " .. (timerLbl and timerLbl.Text or "...")
-                pinataStatus.TextColor3 = Color3.fromRGB(100, 255, 100)
-                pinataLastState = "in_portal_wait"
-                continue
+                -- Если хоп не удался, проверяем, стоит ли валить из пустого портала
+                local currentCount = 0
+                local pcLbl = ptGui:FindFirstChild("PlayerCount", true)
+                if pcLbl and pcLbl:IsA("TextLabel") then
+                    local curStr = pcLbl.Text:match("(%d+)%s*/")
+                    if curStr then currentCount = tonumber(curStr) end
+                end
+                
+                if autoRejoinState and currentCount < 5 and now > pinataRejoinCooldown then
+                    pinataRejoinCooldown = now + 30
+                    pinataStatus.Text = ("В портале мало людей (%d), ищу другой..."):format(currentCount)
+                    pinataStatus.TextColor3 = Color3.fromRGB(255, 180, 80)
+                    doPinataRejoin()
+                    task.wait(20)
+                    continue
+                else
+                    local progressBar = ptGui:FindFirstChild("ProgressBar", true)
+                    local timerLbl = progressBar and progressBar:FindFirstChild("Title")
+                    pinataStatus.Text = "Ожидание: " .. (timerLbl and timerLbl.Text or "...")
+                    pinataStatus.TextColor3 = Color3.fromRGB(100, 255, 100)
+                    pinataLastState = "in_portal_wait"
+                    continue
+                end
             end
         end
 
+        -- 3. Мы в лобби. Проверяем таймер события
         if not isPinataActive() then
             local timerLabel = getPinataTimerGui()
             pinataStatus.Text = timerLabel and timerLabel.Text or "Жду информацию о пеньяте..."
@@ -964,6 +1041,7 @@ task.spawn(function()
             continue
         end
 
+        -- 4. Событие активно. Ждём появления порталов
         local tpFolder = Workspace:FindFirstChild("PinataTeleporters")
         if not tpFolder or #tpFolder:GetChildren() == 0 then
             if pinataLastState ~= "wait_portals" then
@@ -974,6 +1052,7 @@ task.spawn(function()
             continue
         end
 
+        -- 5. Ищем открытый портал и телепортируемся
         local bestPortal, bestCount = getBestPortal()
         if not bestPortal then
             if pinataLastState ~= "wait_open" then
