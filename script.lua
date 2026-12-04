@@ -1,6 +1,7 @@
 -- ============================================================
--- Sorcerer TD | Premium Hub v6.5 (Fixed End-Screen & Clean Map)
+-- Sorcerer TD | Premium Hub v6.6 (Portal Desync Fix)
 -- ============================================================
+-- [FIX] Скрипт видит старт ивента по появлению порталов (игнорирует баг с таймером)
 -- [FIX] Убран выбор карты
 -- [FIX] Улучшен Auto-Leave и Auto-Play (Мега-Клик + цикл попыток)
 -- ============================================================
@@ -77,7 +78,7 @@ local DefaultSettings = {
     AnnShopItem = "AnniversaryCrystals", AnnShopQty = 1,
     RollUUID = "", RollTarget = "", RollDelay = 0.5,
     Scale = 1, PosX = 0.5, PosXOffset = -240, PosY = 0.5, PosYOffset = -160,
-    AutoLeaveState = false, AutoPlayState = false, -- AutoPlayMap убран
+    AutoLeaveState = false, AutoPlayState = false,
     AntiAFK = true, AutoClaim = false, WebhookEnabled = false, WebhookURL = "",
 }
 local Settings = {}
@@ -188,7 +189,7 @@ local Title = Instance.new("TextLabel")
 Title.Size = UDim2.new(1, -100, 1, 0)
 Title.Position = UDim2.new(0, 20, 0, 0)
 Title.BackgroundTransparency = 1
-Title.Text = "Sorcerer Hub | v6.5"
+Title.Text = "Sorcerer Hub | v6.6"
 Title.TextColor3 = Color3.fromRGB(255, 255, 255)
 Title.TextSize = 16
 Title.Font = Enum.Font.GothamBold
@@ -688,7 +689,7 @@ task.spawn(function()
     end
 end)
 
--- ============ MATCH END (ИСПРАВЛЕНО) ============
+-- ============ MATCH END ============
 local MatchEnded = false
 
 local function forceClick(btn)
@@ -712,7 +713,6 @@ local function handleMatchEnd()
     MatchEnded = true
     
     task.spawn(function()
-        -- Ждем появления экрана (до 10 сек)
         local endScreen = nil
         for i = 1, 10 do
             local gameGui = LocalPlayer.PlayerGui:FindFirstChild("GameGui")
@@ -726,9 +726,8 @@ local function handleMatchEnd()
             return
         end
 
-        task.wait(2) -- Даем игре отвиснуть
+        task.wait(2)
 
-        -- АВТО-ПЛЕЙ (РЕСТАРТ)
         if Settings.AutoPlayState and not Settings.AutoLeaveState then
             local replayBtn = endScreen:FindFirstChild("Replay", true)
             if replayBtn then
@@ -743,7 +742,6 @@ local function handleMatchEnd()
             end
         end
 
-        -- АВТО-ВЫХОД В ЛОББИ
         if Settings.AutoLeaveState then
             local exitBtn = endScreen:FindFirstChild("Exit", true)
             if exitBtn then
@@ -756,9 +754,8 @@ local function handleMatchEnd()
                 if R.Leave then pcall(function() R.Leave:FireServer() end) end
             end
 
-            task.wait(5) -- Ждем прогрузки лобби
+            task.wait(5)
 
-            -- Если после выхода нужен авто-плей (любая карта)
             if Settings.AutoPlayState then
                 local mapEntry = Workspace:FindFirstChild("DisasterEntry") or Workspace:FindFirstChild("CullingEntry") or Workspace:FindFirstChild("EndlessGauntlet")
                 if mapEntry then
@@ -808,9 +805,18 @@ local function getPinataTimerGui()
     return nil
 end
 
+-- ИСПРАВЛЕНИЕ БАГА С ТАЙМЕРОМ: Сначала проверяем наличие порталов
 local function isPinataActive()
+    -- 1. Если порталы появились, значит ивент 100% активен (игнорируем тупящий таймер)
+    local tpFolder = Workspace:FindFirstChild("PinataTeleporters")
+    if tpFolder and #tpFolder:GetChildren() > 0 then
+        return true
+    end
+
+    -- 2. Если порталов нет, смотрим на текст таймера
     local timerLabel = getPinataTimerGui()
     if not timerLabel then return false end 
+    
     local text = string.lower(timerLabel.Text)
     if string.find(text, "next") or string.find(text, "in:") then return false end
     if string.find(text, "open") then return true end
