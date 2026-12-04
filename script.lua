@@ -1,9 +1,8 @@
 -- ============================================================
--- Sorcerer TD | Premium Hub v6.7 (Fixed Piniata Loop)
+-- Sorcerer TD | Premium Hub v6.8 (Fixed Portal Check)
 -- ============================================================
--- [FIX] Починен бесконечный цикл ожидания в Авто-Пеньяте
--- [FIX] Авто-плей теперь корректно зажимает E при входе в матч
--- [UP] Убраны сложные таймеры, логика стала прямой и надежной
+-- [FIX] Исправлено ложное определение нахождения в портале
+-- [FIX] Скрипт проверяет Visible у Frame и ProgressBar
 -- ============================================================
 
 local Players = game:GetService("Players")
@@ -189,7 +188,7 @@ local Title = Instance.new("TextLabel")
 Title.Size = UDim2.new(1, -100, 1, 0)
 Title.Position = UDim2.new(0, 20, 0, 0)
 Title.BackgroundTransparency = 1
-Title.Text = "Sorcerer Hub | v6.7"
+Title.Text = "Sorcerer Hub | v6.8"
 Title.TextColor3 = Color3.fromRGB(255, 255, 255)
 Title.TextSize = 16
 Title.Font = Enum.Font.GothamBold
@@ -645,6 +644,32 @@ local function isInLobby()
     return (Workspace:FindFirstChild("DisasterEntry") or Workspace:FindFirstChild("PinataTeleporters") or Workspace:FindFirstChild("CullingEntry")) ~= nil
 end
 
+-- НОВАЯ УМНАЯ ПРОВЕРКА НАХОЖДЕНИЯ В ПОРТАЛЕ
+local function isInPortalWait()
+    local pg = LocalPlayer:FindFirstChild("PlayerGui")
+    local ptGui = pg and pg:FindFirstChild("PinataTeleport")
+    if not ptGui or not ptGui.Enabled then return false end
+    
+    -- Если главный фрейм скрыт, значит мы не в портале
+    local mainFrame = ptGui:FindFirstChild("Frame")
+    if mainFrame and mainFrame:IsA("GuiObject") and not mainFrame.Visible then
+        return false
+    end
+    
+    -- Проверяем таймер
+    local progressBar = ptGui:FindFirstChild("ProgressBar", true)
+    local timerLbl = progressBar and progressBar:FindFirstChild("Title")
+    if timerLbl and timerLbl:IsA("TextLabel") then
+        -- Если текст пустой или невидимый, мы не в портале
+        if timerLbl.Text == "" or not timerLbl.Visible then
+            return false
+        end
+        return true
+    end
+    
+    return false
+end
+
 local function enterPortal(portal)
     local targetPart = portal:FindFirstChildWhichIsA("BasePart")
     local prompt = portal:FindFirstChildWhichIsA("ProximityPrompt", true)
@@ -663,9 +688,7 @@ local function enterPortal(portal)
         end)
         if fireproximityprompt then pcall(fireproximityprompt, prompt) end
         task.wait(0.3)
-        local pg = LocalPlayer:FindFirstChild("PlayerGui")
-        local ptGui = pg and pg:FindFirstChild("PinataTeleport")
-        if ptGui and ptGui.Enabled then return true end
+        if isInPortalWait() then return true end
         task.wait(0.5)
     end
     return false
@@ -774,7 +797,7 @@ task.spawn(function()
     end
 end)
 
--- ============ SMART PINIATA (ПОЧИНЕНО) ============
+-- ============ SMART PINIATA ============
 local pinataRejoinCooldown = 0
 local pinataLastState = ""
 
@@ -811,7 +834,8 @@ local function doPinataRejoin()
     local mode = Settings.PinataRejoinMode or "Teleport (новый сервер)"
     local pg = LocalPlayer:FindFirstChild("PlayerGui")
     local ptGui = pg and pg:FindFirstChild("PinataTeleport")
-    if ptGui and ptGui.Enabled then
+    
+    if isInPortalWait() then
         local leaveBtn = ptGui:FindFirstChild("Leave", true)
         if leaveBtn then pcall(function() forceClick(leaveBtn) end) else if R.Leave then pcall(function() R.Leave:FireServer() end) end end
         task.wait(2.5)
@@ -831,15 +855,18 @@ local function doPinataRejoin()
 end
 
 local function tryPortalHop()
+    if not isInPortalWait() then return false end
     local pg = LocalPlayer:FindFirstChild("PlayerGui")
-    local ptGui = pg and pg:FindFirstChild("PinataTeleport")
-    if not ptGui or not ptGui.Enabled then return false end 
+    local ptGui = pg:FindFirstChild("PinataTeleport")
+    
     local progressBar = ptGui:FindFirstChild("ProgressBar", true)
     local timerLbl = progressBar and progressBar:FindFirstChild("Title")
     if not timerLbl then return false end
+    
     local timeStr = string.match(timerLbl.Text, "([%d%.]+)")
     local timeLeft = tonumber(timeStr)
     if not timeLeft or timeLeft > 5 then return false end
+    
     local currentCount = 0
     local pcLbl = ptGui:FindFirstChild("PlayerCount", true)
     if pcLbl then local curStr = pcLbl.Text:match("(%d+)%s*/"); if curStr then currentCount = tonumber(curStr) end end
@@ -897,14 +924,14 @@ task.spawn(function()
                 return
             end
 
-            local pg = LocalPlayer:FindFirstChild("PlayerGui")
-            local ptGui = pg and pg:FindFirstChild("PinataTeleport")
-            if ptGui and ptGui.Enabled then
+            if isInPortalWait() then
                 if tryPortalHop() then 
                     pinataStatus.Text = "Прыжок в другой портал..."
                     task.wait(2)
                     return 
                 end
+                local pg = LocalPlayer:FindFirstChild("PlayerGui")
+                local ptGui = pg:FindFirstChild("PinataTeleport")
                 local progressBar = ptGui:FindFirstChild("ProgressBar", true)
                 local timerLbl = progressBar and progressBar:FindFirstChild("Title")
                 local txt = timerLbl and timerLbl.Text or "..."
