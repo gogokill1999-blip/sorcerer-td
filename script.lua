@@ -1,9 +1,9 @@
 -- ============================================================
--- Sorcerer TD | Premium Hub v7.1 (Webhook Fix + Console Log)
+-- Sorcerer TD | Premium Hub v7.2 (Smart Server Search)
 -- ============================================================
--- [FIX] Webhook теперь использует syn.request/request (Delta fix)
--- [FIX] Anti-AFK теперь каждые 10 минут (было 25 сек)
--- [NEW] Подробный вывод ошибок в консоль (F9)
+-- [NEW] Поиск серверов с высоким онлайном через Roblox API
+-- [NEW] Кнопки поиска хорошего сервера в Map Tab
+-- [UP] Авто-реджойн теперь заходит на сервер с нужным онлайном
 -- ============================================================
 
 local Players = game:GetService("Players")
@@ -158,91 +158,34 @@ local function showToast(title, msg, color)
     end)
 end
 
--- ============ WEBHOOK SYSTEM (ИСПРАВЛЕНО) ============
+-- ============ WEBHOOK SYSTEM ============
 local function buildPayload(title, desc, color)
     local timestamp = "2024-01-01T00:00:00Z"
     pcall(function() timestamp = os.date("!%Y-%m-%dT%H:%M:%SZ") end)
     return HttpService:JSONEncode({
         username = "Sorcerer TD | Hub",
-        embeds = {{ 
-            title = title, 
-            description = desc, 
-            color = color or 3447003, 
-            footer = { text = "v7.1 | " .. os.date("%H:%M:%S") },
-            timestamp = timestamp
-        }}
+        embeds = {{ title = title, description = desc, color = color or 3447003, footer = { text = "v7.2 | " .. os.date("%H:%M:%S") }, timestamp = timestamp }}
     })
 end
 
 local function sendWebhook(title, desc, color)
-    if not Settings.WebhookEnabled then 
-        print("[Webhook] Отключен в настройках")
-        return
-    end
-    if Settings.WebhookURL == "" then 
-        print("[Webhook] URL пустой")
-        return
-    end
-    
+    if not Settings.WebhookEnabled or Settings.WebhookURL == "" then return end
     task.spawn(function()
         local body = buildPayload(title, desc, color)
         local sent = false
-        
-        -- Попытка 1: syn.request
         if not sent and syn and syn.request then
-            local ok, res = pcall(function()
-                return syn.request({Url = Settings.WebhookURL, Method = "POST", Headers = {["Content-Type"] = "application/json"}, Body = body})
-            end)
-            if ok and res and (res.StatusCode == 200 or res.StatusCode == 204) then
-                sent = true
-                print("[Webhook] ✓ Отправлено через syn.request")
-            else
-                print("[Webhook] ✗ syn.request:", ok, res and res.StatusCode, res and tostring(res.Body))
-            end
+            local ok, res = pcall(function() return syn.request({Url = Settings.WebhookURL, Method = "POST", Headers = {["Content-Type"] = "application/json"}, Body = body}) end)
+            if ok and res and (res.StatusCode == 200 or res.StatusCode == 204) then sent = true end
         end
-        
-        -- Попытка 2: request
         if not sent and type(request) == "function" then
-            local ok, res = pcall(function()
-                return request({Url = Settings.WebhookURL, Method = "POST", Headers = {["Content-Type"] = "application/json"}, Body = body})
-            end)
-            if ok and res and (res.StatusCode == 200 or res.StatusCode == 204) then
-                sent = true
-                print("[Webhook] ✓ Отправлено через request")
-            else
-                print("[Webhook] ✗ request:", ok, res and res.StatusCode)
-            end
+            local ok, res = pcall(function() return request({Url = Settings.WebhookURL, Method = "POST", Headers = {["Content-Type"] = "application/json"}, Body = body}) end)
+            if ok and res and (res.StatusCode == 200 or res.StatusCode == 204) then sent = true end
         end
-        
-        -- Попытка 3: http_request
         if not sent and type(http_request) == "function" then
-            local ok, res = pcall(function()
-                return http_request({Url = Settings.WebhookURL, Method = "POST", Headers = {["Content-Type"] = "application/json"}, Body = body})
-            end)
-            if ok and res and (res.StatusCode == 200 or res.StatusCode == 204) then
-                sent = true
-                print("[Webhook] ✓ Отправлено через http_request")
-            else
-                print("[Webhook] ✗ http_request:", ok, res and res.StatusCode)
-            end
+            local ok, res = pcall(function() return http_request({Url = Settings.WebhookURL, Method = "POST", Headers = {["Content-Type"] = "application/json"}, Body = body}) end)
+            if ok and res and (res.StatusCode == 200 or res.StatusCode == 204) then sent = true end
         end
-        
-        -- Попытка 4: HttpService (fallback)
-        if not sent then
-            local ok, err = pcall(function()
-                HttpService:PostAsync(Settings.WebhookURL, body, Enum.HttpContentType.ApplicationJson)
-            end)
-            if ok then
-                sent = true
-                print("[Webhook] ✓ Отправлено через HttpService")
-            else
-                print("[Webhook] ✗ HttpService:", err)
-            end
-        end
-        
-        if not sent then
-            print("[Webhook] ❌ ВСЕ МЕТОДЫ ПРОВАЛИЛИСЬ! Delta блокирует HTTP запросы.")
-        end
+        if not sent then pcall(function() HttpService:PostAsync(Settings.WebhookURL, body, Enum.HttpContentType.ApplicationJson) end) end
     end)
 end
 
@@ -269,6 +212,65 @@ local function sendPortalWebhook(playerCount)
     sendWebhook("🌟 Piñata Rush", string.format("**Игрок:** %s\n**Действие:** Зашел в портал\n**Игроков в портале:** %d", LocalPlayer.Name, playerCount), 16776960)
 end
 
+-- ============ SERVER SEARCH ============
+local function getFullServerJobId(minPlayers)
+    local placeId = game.PlaceId
+    local url = "https://games.roblox.com/v1/games/" .. placeId .. "/servers/Public?sortOrder=Asc&limit=100"
+    local body = nil
+    
+    if syn and syn.request then
+        local res = syn.request({Url = url, Method = "GET"})
+        if res and res.Body then body = res.Body end
+    elseif request then
+        local res = request({Url = url, Method = "GET"})
+        if res and res.Body then body = res.Body end
+    elseif http_request then
+        local res = http_request({Url = url, Method = "GET"})
+        if res and res.Body then body = res.Body end
+    end
+    
+    if not body then return nil end
+    
+    local ok, data = pcall(function() return HttpService:JSONDecode(body) end)
+    if not ok or not data or not data.data then return nil end
+    
+    local bestJobId = nil
+    local bestCount = 0
+    
+    for _, server in ipairs(data.data) do
+        local playing = server.playing or 0
+        local maxPlayers = server.maxPlayers or 10
+        if playing >= minPlayers and playing < maxPlayers then
+            if playing > bestCount then
+                bestCount = playing
+                bestJobId = server.id
+            end
+        end
+    end
+    
+    return bestJobId, bestCount
+end
+
+local function teleportToFullServer(minPlayers)
+    showToast("Сервер", "Ищу сервер с " .. minPlayers .. "+ игроков...", Color3.fromRGB(200, 150, 50))
+    task.spawn(function()
+        local jobId, count = getFullServerJobId(minPlayers)
+        if jobId then
+            showToast("Сервер", "Найден сервер с " .. count .. " игроками! Захожу...", Color3.fromRGB(100, 255, 100))
+            task.wait(1)
+            pcall(function()
+                TeleportService:TeleportToPlaceInstance(game.PlaceId, jobId, LocalPlayer)
+            end)
+        else
+            showToast("Сервер", "Сервер не найден, кидаю на рандомный.", Color3.fromRGB(255, 100, 100))
+            task.wait(1)
+            pcall(function()
+                TeleportService:Teleport(game.PlaceId, LocalPlayer)
+            end)
+        end
+    end)
+end
+
 -- ============ MAIN UI ============
 local MainFrame = Instance.new("Frame")
 MainFrame.Size = UDim2.new(0, 540 * Settings.Scale, 0, 440 * Settings.Scale)
@@ -292,7 +294,7 @@ local Title = Instance.new("TextLabel")
 Title.Size = UDim2.new(1, -100, 1, 0)
 Title.Position = UDim2.new(0, 20, 0, 0)
 Title.BackgroundTransparency = 1
-Title.Text = "Sorcerer Hub | v7.1"
+Title.Text = "Sorcerer Hub | v7.2"
 Title.TextColor3 = Color3.fromRGB(255, 255, 255)
 Title.TextSize = 16
 Title.Font = Enum.Font.GothamBold
@@ -601,6 +603,17 @@ local claimStatus = createLabel(claimCard, "", UDim2.new(0, 15, 0, 68), UDim2.ne
 
 -- ============ MAP TAB ============
 local mapPage = Tabs["Map"]
+
+-- Карточка поиска хорошего сервера
+local serverCard = createCard(mapPage, "Поиск хорошего сервера", 105)
+local srv15Btn = createBtn(serverCard, "15+", UDim2.new(0, 15, 0, 35), UDim2.new(0, 70, 0, 28))
+local srv20Btn = createBtn(serverCard, "20+", UDim2.new(0, 95, 0, 35), UDim2.new(0, 70, 0, 28))
+local srv25Btn = createBtn(serverCard, "25+", UDim2.new(0, 175, 0, 35), UDim2.new(0, 70, 0, 28))
+srv15Btn.MouseButton1Click:Connect(function() teleportToFullServer(15) end)
+srv20Btn.MouseButton1Click:Connect(function() teleportToFullServer(20) end)
+srv25Btn.MouseButton1Click:Connect(function() teleportToFullServer(25) end)
+createLabel(serverCard, "Ищет сервер через API, а не рандомный", UDim2.new(0, 15, 0, 70), UDim2.new(1, -30, 0, 16), Color3.fromRGB(150, 150, 190), 10)
+
 local postMatchCard = createCard(mapPage, "После матча (Auto-Leave / Auto-Play)", 105)
 local autoLeaveState = Settings.AutoLeaveState
 local autoLeaveBtn = createBtn(postMatchCard, autoLeaveState and "ВКЛ" or "ВЫКЛ", UDim2.new(0, 15, 0, 35), UDim2.new(0, 55, 0, 28))
@@ -701,7 +714,7 @@ whTestBtn.MouseButton1Click:Connect(function()
         return
     end
     showToast("Webhook", "Отправляю... Смотри F9", Color3.fromRGB(100, 200, 255))
-    sendWebhook("✅ Тест Webhook", "Если ты видишь это сообщение — всё работает!\n\n**Бот:** Sorcerer TD Hub\n**Версия:** v7.1", 3447003)
+    sendWebhook("✅ Тест Webhook", "Если ты видишь это сообщение — всё работает!\n\n**Бот:** Sorcerer TD Hub\n**Версия:** v7.2", 3447003)
 end)
 
 local matchWhBtn = createBtn(whCard, Settings.WebhookMatch and "Match: ВКЛ" or "Match: ВЫКЛ", UDim2.new(0, 110, 0, 115), UDim2.new(0, 120, 0, 28))
@@ -790,10 +803,8 @@ local function isInPortalWait()
     local pg = LocalPlayer:FindFirstChild("PlayerGui")
     local ptGui = pg and pg:FindFirstChild("PinataTeleport")
     if not ptGui or not ptGui.Enabled then return false end
-    
     local mainFrame = ptGui:FindFirstChild("Frame")
     if mainFrame and mainFrame:IsA("GuiObject") and not mainFrame.Visible then return false end
-    
     local progressBar = ptGui:FindFirstChild("ProgressBar", true)
     local timerLbl = progressBar and progressBar:FindFirstChild("Title")
     if timerLbl and timerLbl:IsA("TextLabel") then
@@ -821,7 +832,6 @@ local function enterPortal(portal)
         end)
         if fireproximityprompt then pcall(fireproximityprompt, prompt) end
         task.wait(0.3)
-        
         if isInPortalWait() then 
             local pg = LocalPlayer:FindFirstChild("PlayerGui")
             local ptGui = pg:FindFirstChild("PinataTeleport")
@@ -839,10 +849,10 @@ local function enterPortal(portal)
     return false
 end
 
--- ============ PRO ANTI-AFK (каждые 10 минут = 600 сек) ============
+-- ============ PRO ANTI-AFK ============
 task.spawn(function()
     local afkKeys = {Enum.KeyCode.W, Enum.KeyCode.A, Enum.KeyCode.S, Enum.KeyCode.D, Enum.KeyCode.Space}
-    while task.wait(600) do -- 600 секунд = 10 минут
+    while task.wait(600) do
         if Settings.AntiAFK then
             pcall(function()
                 VirtualUser:CaptureController()
@@ -992,6 +1002,7 @@ end
 
 local function doPinataRejoin()
     local mode = Settings.PinataRejoinMode or "Teleport (новый сервер)"
+    local minP = tonumber(Settings.PinataMinPlayers) or 15
     local pg = LocalPlayer:FindFirstChild("PlayerGui")
     local ptGui = pg and pg:FindFirstChild("PinataTeleport")
     
@@ -1008,7 +1019,8 @@ local function doPinataRejoin()
     if mode == "Teleport (новый сервер)" then
         if R.Leave then pcall(function() R.Leave:FireServer() end) end
         task.wait(3)
-        pcall(function() TeleportService:Teleport(game.PlaceId, LocalPlayer) end)
+        -- Ищем хороший сервер вместо рандома
+        teleportToFullServer(minP)
         return true
     end
     return false
