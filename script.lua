@@ -1,9 +1,9 @@
 -- ============================================================
--- Sorcerer TD | Premium Hub v8.0 (Auto-Battle: Place & Upgrade)
+-- Sorcerer TD | Premium Hub v8.1 (Webhook Fix + Parse Delay)
 -- ============================================================
--- [NEW] Вкладка Battle: Авто-установка башен по CFrame
--- [NEW] Авто-прокачка башен (читает баланс из UI)
--- [NEW] Кнопка "Продать всё"
+-- [FIX] Вебхук больше не спамит (добавлен кулдаун 15 сек)
+-- [FIX] Парсинг экрана EndScreen теперь ждет прогрузки данных
+-- [FIX] Правильное чтение Stage, Time, Waves, Coins
 -- ============================================================
 
 local Players = game:GetService("Players")
@@ -58,7 +58,6 @@ local R = {
     RedeemCode = findRemote("RedeemCode", "RemoteFunction"),
     GetAllData = findRemote("GetAllData", "RemoteFunction"),
     Leave = getRemote("Remotes", "Leave"),
-    -- Боевые ремоуты
     RequestTower = getRemote("Functions", "RequestTower"),
     SpawnNewTower = getRemote("Functions", "SpawnNewTower"),
     UpgradeTower = getRemote("Functions", "UpgradeTower"),
@@ -88,7 +87,6 @@ local DefaultSettings = {
     AntiAFK = true, AutoClaim = false, 
     WebhookEnabled = false, WebhookURL = "",
     WebhookMatch = true, WebhookPortal = true,
-    -- Battle Settings
     AutoUpgrade = false
 }
 local Settings = {}
@@ -165,15 +163,18 @@ local function showToast(title, msg, color)
     end)
 end
 
--- ============ WEBHOOK ============
+-- ============ WEBHOOK SYSTEM (FIXED) ============
+local lastWebhookSent = 0 -- Кулдаун против спама
+
 local function buildPayload(title, desc, color)
     local timestamp = "2024-01-01T00:00:00Z"
     pcall(function() timestamp = os.date("!%Y-%m-%dT%H:%M:%SZ") end)
     return HttpService:JSONEncode({
         username = "Sorcerer TD | Hub",
-        embeds = {{ title = title, description = desc, color = color or 3447003, footer = { text = "v8.0 | " .. os.date("%H:%M:%S") }, timestamp = timestamp }}
+        embeds = {{ title = title, description = desc, color = color or 3447003, footer = { text = "v8.1 | " .. os.date("%H:%M:%S") }, timestamp = timestamp }}
     })
 end
+
 local function sendWebhook(title, desc, color)
     if not Settings.WebhookEnabled or Settings.WebhookURL == "" then return end
     task.spawn(function()
@@ -190,23 +191,70 @@ local function sendWebhook(title, desc, color)
         if not sent then pcall(function() HttpService:PostAsync(Settings.WebhookURL, body, Enum.HttpContentType.ApplicationJson) end) end
     end)
 end
-local function sendMatchWebhook(isVictory, endScreen)
-    if not Settings.WebhookMatch then return end
-    local stage, time, waves, coins = "Unknown", "0:00", "0", "0"
+
+-- Новый, умный парсер экрана
+local function parseEndScreen(endScreen)
+    local data = { stage = "Unknown", time = "0:00", waves = "0", coins = "0" }
     for _, v in ipairs(endScreen:GetDescendants()) do
         if v:IsA("TextLabel") then
             local txt = v.Text
-            if string.find(txt, "Stage:") then stage = string.match(txt, "Stage:%s*(.+)") or txt end
-            if string.find(txt, "Time") and string.find(txt, ":") then time = string.match(txt, "([%d]+:[%d]+)") or time end
-            if string.find(txt, "Waves") and string.match(txt, "%d+") then waves = string.match(txt, "(%d+)") or waves end
-            if string.find(txt, "Coins") and string.match(txt, "%d+") then coins = string.match(txt, "(%d+)") or coins end
+            -- Ищем Stage
+            if string.find(txt, "Stage:") then
+                local s = string.match(txt, "Stage:%s*(.+)")
+                if s and s ~= "" then data.stage = s end
+            elseif string.lower(v.Name):find("stage") then
+                if txt ~= "" then data.stage = txt end
+            end
+            
+            -- Ищем Time (формат 00:00)
+            if string.find(txt, "%d+:%d+") then
+                local t = string.match(txt, "(%d+:%d+)")
+                if t then data.time = t end
+            elseif string.lower(v.Name):find("time") then
+                if txt ~= "" then data.time = txt end
+            end
+
+            -- Ищем Waves
+            if string.lower(v.Name):find("wave") or string.find(txt, "Wave") then
+                local w = string.match(txt, "(%d+)")
+                if w then data.waves = w end
+            end
+
+            -- Ищем Coins
+            if string.lower(v.Name):find("coin") or string.find(txt, "Coin") then
+                local c = string.match(txt, "(%d+)")
+                if c then data.coins = c end
+            end
         end
     end
+    return data
+end
+
+local function sendMatchWebhook(isVictory, endScreen)
+    if not Settings.WebhookMatch then return end
+    if tick() - lastWebhookSent < 15 then return end -- Защита от спама (15 секунд)
+    lastWebhookSent = tick()
+
+    -- Ждем 2.5 секунды, чтобы интерфейс игры прогрузил все цифры
+    task.wait(2.5) 
+    
+    local matchData = parseEndScreen(endScreen)
+    
     local title = isVictory and "🏆 Sorcerer Tower Defense | Victory" or "💀 Sorcerer Tower Defense | Defeat"
     local color = isVictory and 65280 or 16711680
-    local desc = string.format("**Stage:** %s\n\n**Player Info**\n**Name:** %s\n\n**Clear Time**\t**Waves**\t**Matches**\n%s\t%s\t1\n\n**Match Rewards**\n**Coins:** +%s", stage, LocalPlayer.Name, time, waves, coins)
+    local desc = string.format(
+        "**Stage:** %s\n\n" ..
+        "**Player Info**\n" ..
+        "**Name:** %s\n\n" ..
+        "**Clear Time**\t**Waves**\t**Matches**\n" ..
+        "%s\t%s\t1\n\n" ..
+        "**Match Rewards**\n" ..
+        "**Coins:** +%s",
+        matchData.stage, LocalPlayer.Name, matchData.time, matchData.waves, matchData.coins
+    )
     sendWebhook(title, desc, color)
 end
+
 local function sendPortalWebhook(playerCount)
     if not Settings.WebhookPortal then return end
     sendWebhook("🌟 Piñata Rush", string.format("**Игрок:** %s\n**Действие:** Зашел в портал\n**Игроков в портале:** %d", LocalPlayer.Name, playerCount), 16776960)
@@ -238,7 +286,7 @@ local function getFullServerJobId(minPlayers)
     return bestJobId, bestCount
 end
 local function teleportToFullServer(minPlayers)
-    showToast("Сервер", "Ищу сервер с " + minPlayers + "+ игроков...", Color3.fromRGB(200, 150, 50))
+    showToast("Сервер", "Ищу сервер с " .. minPlayers .. "+ игроков...", Color3.fromRGB(200, 150, 50))
     task.spawn(function()
         local jobId, count = getFullServerJobId(minPlayers)
         if jobId then
@@ -276,7 +324,7 @@ local Title = Instance.new("TextLabel")
 Title.Size = UDim2.new(1, -100, 1, 0)
 Title.Position = UDim2.new(0, 20, 0, 0)
 Title.BackgroundTransparency = 1
-Title.Text = "Sorcerer Hub | v8.0"
+Title.Text = "Sorcerer Hub | v8.1"
 Title.TextColor3 = Color3.fromRGB(255, 255, 255)
 Title.TextSize = 16
 Title.Font = Enum.Font.GothamBold
@@ -541,9 +589,8 @@ addTabButton("Equip")
 addTabButton("Webhook")
 addTabButton("Settings")
 
--- ============ BATTLE TAB (NEW) ============
+-- ============ BATTLE TAB ============
 local battlePage = Tabs["Battle"]
-
 local autoBattleCard = createCard(battlePage, "Авто-Бой (Установка и Прокачка)", 195)
 createLabel(autoBattleCard, "Авто-Установка (ставит башни у пути):", UDim2.new(0, 15, 0, 30), UDim2.new(0, 250, 0, 16))
 local placeBtn = createBtn(autoBattleCard, "Установить 5 башен", UDim2.new(0, 15, 0, 50), UDim2.new(0, 160, 0, 28))
@@ -719,7 +766,7 @@ whTestBtn.MouseButton1Click:Connect(function()
         return
     end
     showToast("Webhook", "Отправляю... Смотри F9", Color3.fromRGB(100, 200, 255))
-    sendWebhook("✅ Тест Webhook", "Если ты видишь это сообщение — всё работает!\n\n**Бот:** Sorcerer TD Hub\n**Версия:** v8.0", 3447003)
+    sendWebhook("✅ Тест Webhook", "Если ты видишь это сообщение — всё работает!\n\n**Бот:** Sorcerer TD Hub\n**Версия:** v8.1", 3447003)
 end)
 
 local matchWhBtn = createBtn(whCard, Settings.WebhookMatch and "Match: ВКЛ" or "Match: ВЫКЛ", UDim2.new(0, 110, 0, 115), UDim2.new(0, 120, 0, 28))
@@ -855,7 +902,6 @@ local function enterPortal(portal)
 end
 
 -- ============ AUTO-BATTLE LOGIC ============
--- 1. Получаем одетые башни из CachedData
 local function getEquippedTowers()
     local eq = {}
     if CachedData and CachedData.Towers then
@@ -866,10 +912,8 @@ local function getEquippedTowers()
     return eq
 end
 
--- 2. Ищем путь (врагов) на карте
 local function getPathCFrames()
     local spots = {}
-    -- Ищем папку с точками пути
     local possiblePaths = {"Path", "Waypoints", "Route", "Map"}
     for _, pName in ipairs(possiblePaths) do
         local folder = Workspace:FindFirstChild(pName, true)
@@ -881,7 +925,6 @@ local function getPathCFrames()
             end
         end
     end
-    -- Если папки нет, берем просто центр карты
     if #spots == 0 then
         local base = Workspace:FindFirstChild("Base") or Workspace:FindFirstChild("End")
         if base then table.insert(spots, base.Position) end
@@ -899,7 +942,6 @@ placeBtn.MouseButton1Click:Connect(function()
             return
         end
         
-        -- Берем первую (или ищем по приоритету)
         local bestTower = eq[1]
         local TOWER_PRIORITY = {"Sukuna", "Gojo", "RedScarfSorcererAwk", "SorcererAgent"}
         for _, p in ipairs(TOWER_PRIORITY) do
@@ -917,8 +959,7 @@ placeBtn.MouseButton1Click:Connect(function()
         
         local placedCount = 0
         for i, pos in ipairs(spots) do
-            if placedCount >= 5 then break end -- Ставим максимум 5
-            -- Смещаем позицию немного в сторону от пути
+            if placedCount >= 5 then break end
             local offset = Vector3.new(5, 0, 5) 
             local spawnCFrame = CFrame.new(pos + offset)
             
@@ -940,11 +981,9 @@ sellAllBtn.MouseButton1Click:Connect(function()
     task.spawn(function()
         battleStatus.Text = "Ищу свои башни для продажи..."
         local sold = 0
-        -- Ищем модели башен в Workspace (обычно это папка Towers или подобное)
         local towersFolder = Workspace:FindFirstChild("Towers") or Workspace:FindFirstChild("PlacedTowers")
         if towersFolder then
             for _, model in ipairs(towersFolder:GetChildren()) do
-                -- Проверяем, что башня принадлежит нам (часто есть атрибут Owner или Model.Name)
                 if model:IsA("Model") then
                     pcall(function()
                         R.SellTower:InvokeServer(model)
@@ -954,7 +993,6 @@ sellAllBtn.MouseButton1Click:Connect(function()
                 end
             end
         else
-            -- Если папки нет, тыкаем наугад в объекты с "Tower" в имени
             for _, obj in ipairs(Workspace:GetChildren()) do
                 if obj.Name:find("Tower") and obj:IsA("Model") then
                     pcall(function()
@@ -969,11 +1007,9 @@ sellAllBtn.MouseButton1Click:Connect(function()
     end)
 end)
 
--- 3. Авто-Прокачка (Читает баланс из UI)
 local function getCurrentCoins()
     local pg = LocalPlayer:FindFirstChild("PlayerGui")
     if not pg then return 0 end
-    -- Ищем текст с монетами (обычно "Coins: 100" или просто цифры)
     for _, gui in ipairs(pg:GetChildren()) do
         if gui:IsA("ScreenGui") and gui.Enabled then
             for _, txt in ipairs(gui:GetDescendants()) do
@@ -994,13 +1030,11 @@ task.spawn(function()
         if Settings.AutoUpgrade then
             pcall(function()
                 local coins = getCurrentCoins()
-                -- Если денег больше 100 (примерная цена апгрейда)
                 if coins >= 100 then
                     local towersFolder = Workspace:FindFirstChild("Towers") or Workspace:FindFirstChild("PlacedTowers") or Workspace
                     local upgraded = false
                     for _, model in ipairs(towersFolder:GetChildren()) do
                         if model:IsA("Model") and model.Name ~= "BasicSorcerer" then
-                            -- Пробуем прокачать
                             local ok = pcall(function() R.UpgradeTower:InvokeServer(model) end)
                             if ok then
                                 upgraded = true
@@ -1215,6 +1249,8 @@ local function handleMatchEnd()
         for _, v in ipairs(endScreen:GetDescendants()) do
             if v:IsA("TextLabel") and string.find(string.lower(v.Text), "victory") then isVictory = true break end
         end
+        
+        -- Отправляем вебхук (внутри sendMatchWebhook есть защита от спама)
         task.spawn(function() sendMatchWebhook(isVictory, endScreen) end)
 
         if Settings.AutoPlayState and not Settings.AutoLeaveState then
