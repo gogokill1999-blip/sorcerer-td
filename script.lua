@@ -1,8 +1,9 @@
 -- ============================================================
--- Sorcerer TD | Premium Hub v6.8 (Fixed Portal Check)
+-- Sorcerer TD | Premium Hub v7.0 (Webhook Events + Pro Anti-AFK)
 -- ============================================================
--- [FIX] Исправлено ложное определение нахождения в портале
--- [FIX] Скрипт проверяет Visible у Frame и ProgressBar
+-- [NEW] Красивые Webhook-уведомления (Победа/Поражение, Вход в Пеньяту)
+-- [NEW] Кнопка "Тест Webhook" в настройках
+-- [NEW] Pro Anti-AFK (Эмуляция клавиш + мыши)
 -- ============================================================
 
 local Players = game:GetService("Players")
@@ -13,6 +14,7 @@ local TeleportService = game:GetService("TeleportService")
 local HttpService = game:GetService("HttpService")
 local TweenService = game:GetService("TweenService")
 local VirtualUser = game:GetService("VirtualUser")
+local VirtualInputManager = game:GetService("VirtualInputManager")
 local LocalPlayer = Players.LocalPlayer
 
 local SCRIPT_URL = "https://raw.githubusercontent.com/gogokill1999-blip/sorcerer-td/refs/heads/main/script.lua"
@@ -78,7 +80,10 @@ local DefaultSettings = {
     RollUUID = "", RollTarget = "", RollDelay = 0.5,
     Scale = 1, PosX = 0.5, PosXOffset = -240, PosY = 0.5, PosYOffset = -160,
     AutoLeaveState = false, AutoPlayState = false,
-    AntiAFK = true, AutoClaim = false, WebhookEnabled = false, WebhookURL = "",
+    AntiAFK = true, AutoClaim = false, 
+    
+    WebhookEnabled = false, WebhookURL = "",
+    WebhookMatch = true, WebhookPortal = true -- Новые тумблеры для вебхука
 }
 local Settings = {}
 for k, v in pairs(DefaultSettings) do Settings[k] = v end
@@ -154,15 +159,57 @@ local function showToast(title, msg, color)
     end)
 end
 
+-- ============ WEBHOOK SYSTEM ============
 local function sendWebhook(title, desc, color)
     if not Settings.WebhookEnabled or Settings.WebhookURL == "" then return end
     task.spawn(function()
         pcall(function()
             HttpService:PostAsync(Settings.WebhookURL, HttpService:JSONEncode({
-                embeds = {{ title = title, description = desc, color = color or 3447003, footer = { text = "Sorcerer TD Hub | " .. os.date("%H:%M:%S") } }}
+                username = "Sorcerer TD | Hub",
+                embeds = {{ 
+                    title = title, 
+                    description = desc, 
+                    color = color or 3447003, 
+                    footer = { text = "v7.0 | " .. os.date("%H:%M:%S") },
+                    timestamp = DateTime.now():ToIsoDate()
+                }}
             }), Enum.HttpContentType.ApplicationJson)
         end)
     end)
+end
+
+local function sendMatchWebhook(isVictory, endScreen)
+    if not Settings.WebhookMatch then return end
+    
+    local stage, time, waves, matches, coins = "Unknown", "0:00", "0", "0", "0"
+    local playerName = LocalPlayer.Name
+    
+    -- Парсим текст с экрана
+    for _, v in ipairs(endScreen:GetDescendants()) do
+        if v:IsA("TextLabel") then
+            local txt = v.Text
+            if string.find(txt, "Stage:") then stage = string.match(txt, "Stage:%s*(.+)") or txt end
+            if string.find(txt, "Time") and string.find(txt, ":") then time = string.match(txt, "([%d]+:[%d]+)") or time end
+            if string.find(txt, "Waves") and string.match(txt, "%d+") then waves = string.match(txt, "(%d+)") or waves end
+            if string.find(txt, "Coins") and string.match(txt, "%d+") then coins = string.match(txt, "(%d+)") or coins end
+        end
+    end
+
+    -- Форматируем красивое сообщение как на фото
+    local title = isVictory and "Sorcerer Tower Defense | Victory" or "Sorcerer Tower Defense | Defeat"
+    local color = isVictory and 65280 or 16711680
+    local desc = string.format(
+        "**Stage:** %s\n\n**Player Info**\n**Name:** %s\n\n**Clear Time**\t**Waves**\t**Matches**\n%s\t%s\t%s\n\n**Match Rewards**\n**Coins:** +%s",
+        stage, playerName, time, waves, matches, coins
+    )
+    sendWebhook(title, desc, color)
+end
+
+local function sendPortalWebhook(playerCount)
+    if not Settings.WebhookPortal then return end
+    local title = "🌟 Вход в Piñata Rush"
+    local desc = string.format("**Игрок:** %s\n**Действие:** Зашел в портал\n**Игроков в лобби:** %d", LocalPlayer.Name, playerCount)
+    sendWebhook(title, desc, 16776960) -- Желтый цвет
 end
 
 -- ============ MAIN UI ============
@@ -188,7 +235,7 @@ local Title = Instance.new("TextLabel")
 Title.Size = UDim2.new(1, -100, 1, 0)
 Title.Position = UDim2.new(0, 20, 0, 0)
 Title.BackgroundTransparency = 1
-Title.Text = "Sorcerer Hub | v6.8"
+Title.Text = "Sorcerer Hub | v7.0"
 Title.TextColor3 = Color3.fromRGB(255, 255, 255)
 Title.TextSize = 16
 Title.Font = Enum.Font.GothamBold
@@ -563,7 +610,7 @@ local equipStatus = createLabel(equipCard, "", UDim2.new(0, 15, 0, 68), UDim2.ne
 
 -- ============ WEBHOOK TAB ============
 local webhookPage = Tabs["Webhook"]
-local whCard = createCard(webhookPage, "Discord Webhook", 135)
+local whCard = createCard(webhookPage, "Discord Webhook Settings", 180)
 local whBox = Instance.new("TextBox")
 whBox.Size = UDim2.new(1, -30, 0, 28)
 whBox.Position = UDim2.new(0, 15, 0, 35)
@@ -574,6 +621,7 @@ whBox.TextColor3 = Color3.fromRGB(255, 255, 255)
 whBox.Parent = whCard
 Instance.new("UICorner", whBox).CornerRadius = UDim.new(0, 6)
 whBox.FocusLost:Connect(function() Settings.WebhookURL = whBox.Text; saveSettings() end)
+
 local whBtn = createBtn(whCard, Settings.WebhookEnabled and "ВКЛ" or "ВЫКЛ", UDim2.new(0, 15, 0, 75), UDim2.new(0, 100, 0, 28))
 whBtn.BackgroundColor3 = Settings.WebhookEnabled and Color3.fromRGB(40, 150, 60) or Color3.fromRGB(150, 50, 50)
 whBtn.MouseButton1Click:Connect(function()
@@ -582,10 +630,40 @@ whBtn.MouseButton1Click:Connect(function()
     whBtn.BackgroundColor3 = Settings.WebhookEnabled and Color3.fromRGB(40, 150, 60) or Color3.fromRGB(150, 50, 50)
     saveSettings()
 end)
+createLabel(whCard, "Главный переключатель Webhook", UDim2.new(0, 130, 0, 78), UDim2.new(0, 200, 0, 16))
+
+local whTestBtn = createBtn(whCard, "Тест", UDim2.new(0, 15, 0, 115), UDim2.new(0, 80, 0, 28))
+whTestBtn.BackgroundColor3 = Color3.fromRGB(200, 150, 50)
+whTestBtn.MouseButton1Click:Connect(function()
+    if not Settings.WebhookEnabled or Settings.WebhookURL == "" then
+        showToast("Webhook", "Включи и вставь URL!", Color3.fromRGB(255, 50, 50))
+        return
+    end
+    sendWebhook("Тестовое сообщение", "Если ты видишь это, значит вебхук работает отлично! 🎉", 3447003)
+    showToast("Webhook", "Тест отправлен!", Color3.fromRGB(100, 255, 100))
+end)
+
+local matchWhBtn = createBtn(whCard, Settings.WebhookMatch and "Match: ВКЛ" or "Match: ВЫКЛ", UDim2.new(0, 110, 0, 115), UDim2.new(0, 120, 0, 28))
+matchWhBtn.BackgroundColor3 = Settings.WebhookMatch and Color3.fromRGB(40, 150, 60) or Color3.fromRGB(150, 50, 50)
+matchWhBtn.MouseButton1Click:Connect(function()
+    Settings.WebhookMatch = not Settings.WebhookMatch
+    matchWhBtn.Text = Settings.WebhookMatch and "Match: ВКЛ" or "Match: ВЫКЛ"
+    matchWhBtn.BackgroundColor3 = Settings.WebhookMatch and Color3.fromRGB(40, 150, 60) or Color3.fromRGB(150, 50, 50)
+    saveSettings()
+end)
+
+local portalWhBtn = createBtn(whCard, Settings.WebhookPortal and "Portal: ВКЛ" or "Portal: ВЫКЛ", UDim2.new(0, 240, 0, 115), UDim2.new(0, 120, 0, 28))
+portalWhBtn.BackgroundColor3 = Settings.WebhookPortal and Color3.fromRGB(40, 150, 60) or Color3.fromRGB(150, 50, 50)
+portalWhBtn.MouseButton1Click:Connect(function()
+    Settings.WebhookPortal = not Settings.WebhookPortal
+    portalWhBtn.Text = Settings.WebhookPortal and "Portal: ВКЛ" or "Portal: ВЫКЛ"
+    portalWhBtn.BackgroundColor3 = Settings.WebhookPortal and Color3.fromRGB(40, 150, 60) or Color3.fromRGB(150, 50, 50)
+    saveSettings()
+end)
 
 -- ============ SETTINGS TAB ============
 local settingsPage = Tabs["Settings"]
-local antiAfkCard = createCard(settingsPage, "Anti-AFK", 70)
+local antiAfkCard = createCard(settingsPage, "Pro Anti-AFK", 70)
 local antiAfkBtn = createBtn(antiAfkCard, Settings.AntiAFK and "ВКЛ" or "ВЫКЛ", UDim2.new(0, 15, 0, 35), UDim2.new(0, 100, 0, 28))
 antiAfkBtn.BackgroundColor3 = Settings.AntiAFK and Color3.fromRGB(40, 150, 60) or Color3.fromRGB(150, 50, 50)
 antiAfkBtn.MouseButton1Click:Connect(function()
@@ -594,6 +672,7 @@ antiAfkBtn.MouseButton1Click:Connect(function()
     antiAfkBtn.BackgroundColor3 = Settings.AntiAFK and Color3.fromRGB(40, 150, 60) or Color3.fromRGB(150, 50, 50)
     saveSettings()
 end)
+createLabel(antiAfkCard, "Эмуляция клавиш (W/A/S/D) и мыши", UDim2.new(0, 130, 0, 40), UDim2.new(0, 250, 0, 16))
 
 local scaleCard = createCard(settingsPage, "Масштаб", 80)
 local scaleLabel = createLabel(scaleCard, tostring(math.floor(Settings.Scale * 100)) .. "%", UDim2.new(1, -70, 0, 35), UDim2.new(0, 50, 0, 20), Color3.fromRGB(200, 200, 255), 14)
@@ -644,29 +723,20 @@ local function isInLobby()
     return (Workspace:FindFirstChild("DisasterEntry") or Workspace:FindFirstChild("PinataTeleporters") or Workspace:FindFirstChild("CullingEntry")) ~= nil
 end
 
--- НОВАЯ УМНАЯ ПРОВЕРКА НАХОЖДЕНИЯ В ПОРТАЛЕ
 local function isInPortalWait()
     local pg = LocalPlayer:FindFirstChild("PlayerGui")
     local ptGui = pg and pg:FindFirstChild("PinataTeleport")
     if not ptGui or not ptGui.Enabled then return false end
     
-    -- Если главный фрейм скрыт, значит мы не в портале
     local mainFrame = ptGui:FindFirstChild("Frame")
-    if mainFrame and mainFrame:IsA("GuiObject") and not mainFrame.Visible then
-        return false
-    end
+    if mainFrame and mainFrame:IsA("GuiObject") and not mainFrame.Visible then return false end
     
-    -- Проверяем таймер
     local progressBar = ptGui:FindFirstChild("ProgressBar", true)
     local timerLbl = progressBar and progressBar:FindFirstChild("Title")
     if timerLbl and timerLbl:IsA("TextLabel") then
-        -- Если текст пустой или невидимый, мы не в портале
-        if timerLbl.Text == "" or not timerLbl.Visible then
-            return false
-        end
+        if timerLbl.Text == "" or not timerLbl.Visible then return false end
         return true
     end
-    
     return false
 end
 
@@ -688,22 +758,46 @@ local function enterPortal(portal)
         end)
         if fireproximityprompt then pcall(fireproximityprompt, prompt) end
         task.wait(0.3)
-        if isInPortalWait() then return true end
+        
+        if isInPortalWait() then 
+            -- Отправляем вебхук с количеством игроков
+            local pg = LocalPlayer:FindFirstChild("PlayerGui")
+            local ptGui = pg:FindFirstChild("PinataTeleport")
+            local pcLbl = ptGui:FindFirstChild("PlayerCount", true)
+            local count = 1
+            if pcLbl then
+                local curStr = pcLbl.Text:match("(%d+)%s*/")
+                if curStr then count = tonumber(curStr) end
+            end
+            task.spawn(function() sendPortalWebhook(count) end)
+            return true 
+        end
         task.wait(0.5)
     end
     return false
 end
 
--- ============ ANTI-AFK ============
+-- ============ PRO ANTI-AFK ============
 task.spawn(function()
-    while task.wait(60) do
+    local afkKeys = {Enum.KeyCode.W, Enum.KeyCode.A, Enum.KeyCode.S, Enum.KeyCode.D, Enum.KeyCode.Space}
+    while task.wait(25) do -- Каждые 25 секунд
         if Settings.AntiAFK then
-            pcall(function() VirtualUser:CaptureController(); VirtualUser:ClickButton2(Vector2.new()) end)
+            pcall(function()
+                -- 1. Легкий поворот камеры (обманывает проверку мыши)
+                VirtualUser:CaptureController()
+                VirtualUser:ClickButton2(Vector2.new())
+                
+                -- 2. Эмуляция нажатия клавиши (обманывает проверку клавиатуры)
+                local randomKey = afkKeys[math.random(#afkKeys)]
+                VirtualInputManager:SendKeyEvent(true, randomKey, false, game)
+                task.wait(0.1)
+                VirtualInputManager:SendKeyEvent(false, randomKey, false, game)
+            end)
         end
     end
 end)
 
--- ============ MATCH END & AUTO PLAY ============
+-- ============ MATCH END & AUTO PLAY (С ВЕБХУКОМ) ============
 local MatchEnded = false
 local function forceClick(btn)
     if not btn then return end
@@ -735,8 +829,16 @@ local function handleMatchEnd()
 
         if not endScreen or not endScreen.Visible then MatchEnded = false return end
 
-        task.wait(2)
+        task.wait(1.5)
 
+        -- Парсим Победу или Поражение для вебхука
+        local isVictory = false
+        for _, v in ipairs(endScreen:GetDescendants()) do
+            if v:IsA("TextLabel") and string.find(string.lower(v.Text), "victory") then isVictory = true break end
+        end
+        task.spawn(function() sendMatchWebhook(isVictory, endScreen) end)
+
+        -- Auto Play Logic
         if Settings.AutoPlayState and not Settings.AutoLeaveState then
             local replayBtn = endScreen:FindFirstChild("Replay", true)
             if replayBtn then
@@ -751,6 +853,7 @@ local function handleMatchEnd()
             end
         end
 
+        -- Auto Leave Logic
         if Settings.AutoLeaveState then
             local exitBtn = endScreen:FindFirstChild("Exit", true)
             if exitBtn then
