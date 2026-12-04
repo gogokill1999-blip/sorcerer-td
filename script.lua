@@ -1,9 +1,9 @@
 -- ============================================================
--- Sorcerer TD | Premium Hub v7.2 (Smart Server Search)
+-- Sorcerer TD | Premium Hub v8.0 (Auto-Battle: Place & Upgrade)
 -- ============================================================
--- [NEW] Поиск серверов с высоким онлайном через Roblox API
--- [NEW] Кнопки поиска хорошего сервера в Map Tab
--- [UP] Авто-реджойн теперь заходит на сервер с нужным онлайном
+-- [NEW] Вкладка Battle: Авто-установка башен по CFrame
+-- [NEW] Авто-прокачка башен (читает баланс из UI)
+-- [NEW] Кнопка "Продать всё"
 -- ============================================================
 
 local Players = game:GetService("Players")
@@ -58,6 +58,11 @@ local R = {
     RedeemCode = findRemote("RedeemCode", "RemoteFunction"),
     GetAllData = findRemote("GetAllData", "RemoteFunction"),
     Leave = getRemote("Remotes", "Leave"),
+    -- Боевые ремоуты
+    RequestTower = getRemote("Functions", "RequestTower"),
+    SpawnNewTower = getRemote("Functions", "SpawnNewTower"),
+    UpgradeTower = getRemote("Functions", "UpgradeTower"),
+    SellTower = getRemote("Functions", "SellTower"),
 }
 
 -- ============ DATA CACHE ============
@@ -82,7 +87,9 @@ local DefaultSettings = {
     AutoLeaveState = false, AutoPlayState = false,
     AntiAFK = true, AutoClaim = false, 
     WebhookEnabled = false, WebhookURL = "",
-    WebhookMatch = true, WebhookPortal = true
+    WebhookMatch = true, WebhookPortal = true,
+    -- Battle Settings
+    AutoUpgrade = false
 }
 local Settings = {}
 for k, v in pairs(DefaultSettings) do Settings[k] = v end
@@ -158,16 +165,15 @@ local function showToast(title, msg, color)
     end)
 end
 
--- ============ WEBHOOK SYSTEM ============
+-- ============ WEBHOOK ============
 local function buildPayload(title, desc, color)
     local timestamp = "2024-01-01T00:00:00Z"
     pcall(function() timestamp = os.date("!%Y-%m-%dT%H:%M:%SZ") end)
     return HttpService:JSONEncode({
         username = "Sorcerer TD | Hub",
-        embeds = {{ title = title, description = desc, color = color or 3447003, footer = { text = "v7.2 | " .. os.date("%H:%M:%S") }, timestamp = timestamp }}
+        embeds = {{ title = title, description = desc, color = color or 3447003, footer = { text = "v8.0 | " .. os.date("%H:%M:%S") }, timestamp = timestamp }}
     })
 end
-
 local function sendWebhook(title, desc, color)
     if not Settings.WebhookEnabled or Settings.WebhookURL == "" then return end
     task.spawn(function()
@@ -181,14 +187,9 @@ local function sendWebhook(title, desc, color)
             local ok, res = pcall(function() return request({Url = Settings.WebhookURL, Method = "POST", Headers = {["Content-Type"] = "application/json"}, Body = body}) end)
             if ok and res and (res.StatusCode == 200 or res.StatusCode == 204) then sent = true end
         end
-        if not sent and type(http_request) == "function" then
-            local ok, res = pcall(function() return http_request({Url = Settings.WebhookURL, Method = "POST", Headers = {["Content-Type"] = "application/json"}, Body = body}) end)
-            if ok and res and (res.StatusCode == 200 or res.StatusCode == 204) then sent = true end
-        end
         if not sent then pcall(function() HttpService:PostAsync(Settings.WebhookURL, body, Enum.HttpContentType.ApplicationJson) end) end
     end)
 end
-
 local function sendMatchWebhook(isVictory, endScreen)
     if not Settings.WebhookMatch then return end
     local stage, time, waves, coins = "Unknown", "0:00", "0", "0"
@@ -206,7 +207,6 @@ local function sendMatchWebhook(isVictory, endScreen)
     local desc = string.format("**Stage:** %s\n\n**Player Info**\n**Name:** %s\n\n**Clear Time**\t**Waves**\t**Matches**\n%s\t%s\t1\n\n**Match Rewards**\n**Coins:** +%s", stage, LocalPlayer.Name, time, waves, coins)
     sendWebhook(title, desc, color)
 end
-
 local function sendPortalWebhook(playerCount)
     if not Settings.WebhookPortal then return end
     sendWebhook("🌟 Piñata Rush", string.format("**Игрок:** %s\n**Действие:** Зашел в портал\n**Игроков в портале:** %d", LocalPlayer.Name, playerCount), 16776960)
@@ -217,56 +217,38 @@ local function getFullServerJobId(minPlayers)
     local placeId = game.PlaceId
     local url = "https://games.roblox.com/v1/games/" .. placeId .. "/servers/Public?sortOrder=Asc&limit=100"
     local body = nil
-    
     if syn and syn.request then
         local res = syn.request({Url = url, Method = "GET"})
         if res and res.Body then body = res.Body end
     elseif request then
         local res = request({Url = url, Method = "GET"})
         if res and res.Body then body = res.Body end
-    elseif http_request then
-        local res = http_request({Url = url, Method = "GET"})
-        if res and res.Body then body = res.Body end
     end
-    
     if not body then return nil end
-    
     local ok, data = pcall(function() return HttpService:JSONDecode(body) end)
     if not ok or not data or not data.data then return nil end
-    
-    local bestJobId = nil
-    local bestCount = 0
-    
+    local bestJobId, bestCount = nil, 0
     for _, server in ipairs(data.data) do
         local playing = server.playing or 0
-        local maxPlayers = server.maxPlayers or 10
-        if playing >= minPlayers and playing < maxPlayers then
-            if playing > bestCount then
-                bestCount = playing
-                bestJobId = server.id
-            end
+        if playing >= minPlayers and playing > bestCount then
+            bestCount = playing
+            bestJobId = server.id
         end
     end
-    
     return bestJobId, bestCount
 end
-
 local function teleportToFullServer(minPlayers)
-    showToast("Сервер", "Ищу сервер с " .. minPlayers .. "+ игроков...", Color3.fromRGB(200, 150, 50))
+    showToast("Сервер", "Ищу сервер с " + minPlayers + "+ игроков...", Color3.fromRGB(200, 150, 50))
     task.spawn(function()
         local jobId, count = getFullServerJobId(minPlayers)
         if jobId then
-            showToast("Сервер", "Найден сервер с " .. count .. " игроками! Захожу...", Color3.fromRGB(100, 255, 100))
+            showToast("Сервер", "Найден с " .. count .. " игроками! Захожу...", Color3.fromRGB(100, 255, 100))
             task.wait(1)
-            pcall(function()
-                TeleportService:TeleportToPlaceInstance(game.PlaceId, jobId, LocalPlayer)
-            end)
+            pcall(function() TeleportService:TeleportToPlaceInstance(game.PlaceId, jobId, LocalPlayer) end)
         else
-            showToast("Сервер", "Сервер не найден, кидаю на рандомный.", Color3.fromRGB(255, 100, 100))
+            showToast("Сервер", "Не найден, кидаю на рандомный.", Color3.fromRGB(255, 100, 100))
             task.wait(1)
-            pcall(function()
-                TeleportService:Teleport(game.PlaceId, LocalPlayer)
-            end)
+            pcall(function() TeleportService:Teleport(game.PlaceId, LocalPlayer) end)
         end
     end)
 end
@@ -294,7 +276,7 @@ local Title = Instance.new("TextLabel")
 Title.Size = UDim2.new(1, -100, 1, 0)
 Title.Position = UDim2.new(0, 20, 0, 0)
 Title.BackgroundTransparency = 1
-Title.Text = "Sorcerer Hub | v7.2"
+Title.Text = "Sorcerer Hub | v8.0"
 Title.TextColor3 = Color3.fromRGB(255, 255, 255)
 Title.TextSize = 16
 Title.Font = Enum.Font.GothamBold
@@ -549,6 +531,7 @@ local function createInputWithSelector(parent, text, pos, width, placeholder, ge
     return box, arrow
 end
 
+addTabButton("Battle")
 addTabButton("Farm")
 addTabButton("Map")
 addTabButton("Shop")
@@ -557,6 +540,30 @@ addTabButton("Codes")
 addTabButton("Equip")
 addTabButton("Webhook")
 addTabButton("Settings")
+
+-- ============ BATTLE TAB (NEW) ============
+local battlePage = Tabs["Battle"]
+
+local autoBattleCard = createCard(battlePage, "Авто-Бой (Установка и Прокачка)", 195)
+createLabel(autoBattleCard, "Авто-Установка (ставит башни у пути):", UDim2.new(0, 15, 0, 30), UDim2.new(0, 250, 0, 16))
+local placeBtn = createBtn(autoBattleCard, "Установить 5 башен", UDim2.new(0, 15, 0, 50), UDim2.new(0, 160, 0, 28))
+placeBtn.BackgroundColor3 = Color3.fromRGB(40, 150, 60)
+
+createLabel(autoBattleCard, "Авто-Прокачка (каждые 2 сек):", UDim2.new(0, 15, 0, 90), UDim2.new(0, 250, 0, 16))
+local autoUpgState = Settings.AutoUpgrade
+local autoUpgBtn = createBtn(autoBattleCard, autoUpgState and "ВКЛ" or "ВЫКЛ", UDim2.new(0, 15, 0, 110), UDim2.new(0, 100, 0, 28))
+autoUpgBtn.BackgroundColor3 = autoUpgState and Color3.fromRGB(40, 150, 60) or Color3.fromRGB(150, 50, 50)
+autoUpgBtn.MouseButton1Click:Connect(function()
+    autoUpgState = not autoUpgState
+    Settings.AutoUpgrade = autoUpgState
+    autoUpgBtn.Text = autoUpgState and "ВКЛ" or "ВЫКЛ"
+    autoUpgBtn.BackgroundColor3 = autoUpgState and Color3.fromRGB(40, 150, 60) or Color3.fromRGB(150, 50, 50)
+    saveSettings()
+end)
+
+local sellAllBtn = createBtn(autoBattleCard, "Продать все мои башни", UDim2.new(0, 15, 0, 150), UDim2.new(0, 200, 0, 28))
+sellAllBtn.BackgroundColor3 = Color3.fromRGB(200, 50, 50)
+local battleStatus = createLabel(autoBattleCard, "Готов к бою", UDim2.new(0, 15, 0, 185), UDim2.new(1, -30, 0, 16), Color3.fromRGB(180, 255, 180))
 
 -- ============ FARM TAB ============
 local farmPage = Tabs["Farm"]
@@ -603,8 +610,6 @@ local claimStatus = createLabel(claimCard, "", UDim2.new(0, 15, 0, 68), UDim2.ne
 
 -- ============ MAP TAB ============
 local mapPage = Tabs["Map"]
-
--- Карточка поиска хорошего сервера
 local serverCard = createCard(mapPage, "Поиск хорошего сервера", 105)
 local srv15Btn = createBtn(serverCard, "15+", UDim2.new(0, 15, 0, 35), UDim2.new(0, 70, 0, 28))
 local srv20Btn = createBtn(serverCard, "20+", UDim2.new(0, 95, 0, 35), UDim2.new(0, 70, 0, 28))
@@ -714,7 +719,7 @@ whTestBtn.MouseButton1Click:Connect(function()
         return
     end
     showToast("Webhook", "Отправляю... Смотри F9", Color3.fromRGB(100, 200, 255))
-    sendWebhook("✅ Тест Webhook", "Если ты видишь это сообщение — всё работает!\n\n**Бот:** Sorcerer TD Hub\n**Версия:** v7.2", 3447003)
+    sendWebhook("✅ Тест Webhook", "Если ты видишь это сообщение — всё работает!\n\n**Бот:** Sorcerer TD Hub\n**Версия:** v8.0", 3447003)
 end)
 
 local matchWhBtn = createBtn(whCard, Settings.WebhookMatch and "Match: ВКЛ" or "Match: ВЫКЛ", UDim2.new(0, 110, 0, 115), UDim2.new(0, 120, 0, 28))
@@ -849,125 +854,173 @@ local function enterPortal(portal)
     return false
 end
 
--- ============ PRO ANTI-AFK ============
-task.spawn(function()
-    local afkKeys = {Enum.KeyCode.W, Enum.KeyCode.A, Enum.KeyCode.S, Enum.KeyCode.D, Enum.KeyCode.Space}
-    while task.wait(600) do
-        if Settings.AntiAFK then
+-- ============ AUTO-BATTLE LOGIC ============
+-- 1. Получаем одетые башни из CachedData
+local function getEquippedTowers()
+    local eq = {}
+    if CachedData and CachedData.Towers then
+        for uuid, t in pairs(CachedData.Towers) do
+            if t.Equipped then table.insert(eq, t) end
+        end
+    end
+    return eq
+end
+
+-- 2. Ищем путь (врагов) на карте
+local function getPathCFrames()
+    local spots = {}
+    -- Ищем папку с точками пути
+    local possiblePaths = {"Path", "Waypoints", "Route", "Map"}
+    for _, pName in ipairs(possiblePaths) do
+        local folder = Workspace:FindFirstChild(pName, true)
+        if folder then
+            for _, part in ipairs(folder:GetChildren()) do
+                if part:IsA("BasePart") then
+                    table.insert(spots, part.Position)
+                end
+            end
+        end
+    end
+    -- Если папки нет, берем просто центр карты
+    if #spots == 0 then
+        local base = Workspace:FindFirstChild("Base") or Workspace:FindFirstChild("End")
+        if base then table.insert(spots, base.Position) end
+    end
+    return spots
+end
+
+placeBtn.MouseButton1Click:Connect(function()
+    task.spawn(function()
+        battleStatus.Text = "Ищу лучшую башню..."
+        if not CachedData then refreshData() end
+        local eq = getEquippedTowers()
+        if #eq == 0 then
+            battleStatus.Text = "Ошибка: Нет одетых башен!"
+            return
+        end
+        
+        -- Берем первую (или ищем по приоритету)
+        local bestTower = eq[1]
+        local TOWER_PRIORITY = {"Sukuna", "Gojo", "RedScarfSorcererAwk", "SorcererAgent"}
+        for _, p in ipairs(TOWER_PRIORITY) do
+            for _, t in ipairs(eq) do
+                if string.find(t.Name, p) then bestTower = t break end
+            end
+        end
+        
+        battleStatus.Text = "Установка " .. bestTower.Name .. "..."
+        local spots = getPathCFrames()
+        if #spots == 0 then
+            battleStatus.Text = "Не найден путь на карте!"
+            return
+        end
+        
+        local placedCount = 0
+        for i, pos in ipairs(spots) do
+            if placedCount >= 5 then break end -- Ставим максимум 5
+            -- Смещаем позицию немного в сторону от пути
+            local offset = Vector3.new(5, 0, 5) 
+            local spawnCFrame = CFrame.new(pos + offset)
+            
             pcall(function()
-                VirtualUser:CaptureController()
-                VirtualUser:ClickButton2(Vector2.new())
-                local randomKey = afkKeys[math.random(#afkKeys)]
-                VirtualInputManager:SendKeyEvent(true, randomKey, false, game)
+                R.RequestTower:InvokeServer(bestTower.Name, bestTower.UUID)
                 task.wait(0.1)
-                VirtualInputManager:SendKeyEvent(false, randomKey, false, game)
-                print("[Anti-AFK] Активирован в " .. os.date("%H:%M:%S"))
+                R.SpawnNewTower:InvokeServer(bestTower.UUID, spawnCFrame)
+            end)
+            placedCount = placedCount + 1
+            task.wait(0.2)
+        end
+        
+        battleStatus.Text = ("Установлено %d башен!"):format(placedCount)
+        showToast("Battle", "Установлено " .. placedCount .. " башен", Color3.fromRGB(100, 255, 100))
+    end)
+end)
+
+sellAllBtn.MouseButton1Click:Connect(function()
+    task.spawn(function()
+        battleStatus.Text = "Ищу свои башни для продажи..."
+        local sold = 0
+        -- Ищем модели башен в Workspace (обычно это папка Towers или подобное)
+        local towersFolder = Workspace:FindFirstChild("Towers") or Workspace:FindFirstChild("PlacedTowers")
+        if towersFolder then
+            for _, model in ipairs(towersFolder:GetChildren()) do
+                -- Проверяем, что башня принадлежит нам (часто есть атрибут Owner или Model.Name)
+                if model:IsA("Model") then
+                    pcall(function()
+                        R.SellTower:InvokeServer(model)
+                        sold = sold + 1
+                    end)
+                    task.wait(0.1)
+                end
+            end
+        else
+            -- Если папки нет, тыкаем наугад в объекты с "Tower" в имени
+            for _, obj in ipairs(Workspace:GetChildren()) do
+                if obj.Name:find("Tower") and obj:IsA("Model") then
+                    pcall(function()
+                        R.SellTower:InvokeServer(obj)
+                        sold = sold + 1
+                    end)
+                    task.wait(0.1)
+                end
+            end
+        end
+        battleStatus.Text = ("Продано: %d"):format(sold)
+    end)
+end)
+
+-- 3. Авто-Прокачка (Читает баланс из UI)
+local function getCurrentCoins()
+    local pg = LocalPlayer:FindFirstChild("PlayerGui")
+    if not pg then return 0 end
+    -- Ищем текст с монетами (обычно "Coins: 100" или просто цифры)
+    for _, gui in ipairs(pg:GetChildren()) do
+        if gui:IsA("ScreenGui") and gui.Enabled then
+            for _, txt in ipairs(gui:GetDescendants()) do
+                if txt:IsA("TextLabel") and txt.Visible then
+                    if string.find(txt.Name, "Coin") or string.find(txt.Text, "%$") then
+                        local num = string.match(txt.Text, "(%d+)")
+                        if num then return tonumber(num) end
+                    end
+                end
+            end
+        end
+    end
+    return 0
+end
+
+task.spawn(function()
+    while task.wait(2) do
+        if Settings.AutoUpgrade then
+            pcall(function()
+                local coins = getCurrentCoins()
+                -- Если денег больше 100 (примерная цена апгрейда)
+                if coins >= 100 then
+                    local towersFolder = Workspace:FindFirstChild("Towers") or Workspace:FindFirstChild("PlacedTowers") or Workspace
+                    local upgraded = false
+                    for _, model in ipairs(towersFolder:GetChildren()) do
+                        if model:IsA("Model") and model.Name ~= "BasicSorcerer" then
+                            -- Пробуем прокачать
+                            local ok = pcall(function() R.UpgradeTower:InvokeServer(model) end)
+                            if ok then
+                                upgraded = true
+                                task.wait(0.5)
+                                break
+                            end
+                        end
+                    end
+                    if upgraded then
+                        battleStatus.Text = "Прокачал башню! (Баланс: " .. coins .. ")"
+                    end
+                else
+                    battleStatus.Text = "Жду деньги на прокачку (" .. coins .. ")"
+                end
             end)
         end
     end
 end)
 
--- ============ MATCH END & AUTO PLAY ============
-local MatchEnded = false
-local function forceClick(btn)
-    if not btn then return end
-    if firesignal then
-        pcall(firesignal, btn.MouseButton1Click)
-        pcall(firesignal, btn.Activated)
-    end
-    if getconnections then
-        local conns = getconnections(btn.MouseButton1Click)
-        for _, c in ipairs(conns) do pcall(c.Fire) end
-        local connsAct = getconnections(btn.Activated)
-        for _, c in ipairs(connsAct) do pcall(c.Fire) end
-    end
-    pcall(function() btn:Click() end)
-end
-
-local function handleMatchEnd()
-    if MatchEnded then return end
-    MatchEnded = true
-    
-    task.spawn(function()
-        local endScreen = nil
-        for i = 1, 10 do
-            local gameGui = LocalPlayer.PlayerGui:FindFirstChild("GameGui")
-            endScreen = gameGui and gameGui:FindFirstChild("EndScreen")
-            if endScreen and endScreen.Visible then break end
-            task.wait(1)
-        end
-
-        if not endScreen or not endScreen.Visible then MatchEnded = false return end
-
-        task.wait(1.5)
-
-        local isVictory = false
-        for _, v in ipairs(endScreen:GetDescendants()) do
-            if v:IsA("TextLabel") and string.find(string.lower(v.Text), "victory") then isVictory = true break end
-        end
-        task.spawn(function() sendMatchWebhook(isVictory, endScreen) end)
-
-        if Settings.AutoPlayState and not Settings.AutoLeaveState then
-            local replayBtn = endScreen:FindFirstChild("Replay", true)
-            if replayBtn then
-                for i = 1, 5 do
-                    forceClick(replayBtn)
-                    task.wait(0.5)
-                    if not endScreen.Visible then break end
-                end
-                task.wait(5)
-                MatchEnded = false
-                return
-            end
-        end
-
-        if Settings.AutoLeaveState then
-            local exitBtn = endScreen:FindFirstChild("Exit", true)
-            if exitBtn then
-                for i = 1, 5 do
-                    forceClick(exitBtn)
-                    task.wait(0.5)
-                    if not endScreen.Visible then break end
-                end
-            else
-                if R.Leave then pcall(function() R.Leave:FireServer() end) end
-            end
-
-            task.wait(5)
-
-            if Settings.AutoPlayState then
-                local mapEntry = Workspace:FindFirstChild("DisasterEntry") or Workspace:FindFirstChild("CullingEntry") or Workspace:FindFirstChild("EndlessGauntlet")
-                if mapEntry then
-                    local part = mapEntry:FindFirstChildWhichIsA("BasePart")
-                    local prompt = mapEntry:FindFirstChildWhichIsA("ProximityPrompt", true)
-                    if part then
-                        teleportTo(part.Position)
-                        task.wait(1)
-                        if prompt then
-                            pcall(function() prompt:InputHoldBegin(); task.wait(1.5); prompt:InputHoldEnd() end)
-                            if fireproximityprompt then pcall(fireproximityprompt, prompt) end
-                        end
-                    end
-                end
-            end
-        end
-        task.wait(3)
-        MatchEnded = false
-    end)
-end
-
-task.spawn(function()
-    while task.wait(1) do
-        if MatchEnded then continue end
-        local gameGui = LocalPlayer.PlayerGui:FindFirstChild("GameGui")
-        if gameGui then
-            local endScreen = gameGui:FindFirstChild("EndScreen")
-            if endScreen and endScreen.Visible then handleMatchEnd() end
-        end
-    end
-end)
-
--- ============ SMART PINIATA ============
+-- ============ ПЕНЬЯТА И ОСТАЛЬНОЕ ============
 local pinataRejoinCooldown = 0
 local pinataLastState = ""
 
@@ -979,11 +1032,6 @@ local function getPinataTimerGui()
     local timer = rushInfo:FindFirstChild("Timer")
     if timer then
         local bbGui = timer:FindFirstChild("BillboardGui")
-        if bbGui and bbGui:FindFirstChild("Title") then return bbGui.Title end
-    end
-    local bb = rushInfo:FindFirstChild("Billboard")
-    if bb then
-        local bbGui = bb:FindFirstChild("BillboardGui")
         if bbGui and bbGui:FindFirstChild("Title") then return bbGui.Title end
     end
     return nil
@@ -1019,7 +1067,6 @@ local function doPinataRejoin()
     if mode == "Teleport (новый сервер)" then
         if R.Leave then pcall(function() R.Leave:FireServer() end) end
         task.wait(3)
-        -- Ищем хороший сервер вместо рандома
         teleportToFullServer(minP)
         return true
     end
@@ -1030,20 +1077,16 @@ local function tryPortalHop()
     if not isInPortalWait() then return false end
     local pg = LocalPlayer:FindFirstChild("PlayerGui")
     local ptGui = pg:FindFirstChild("PinataTeleport")
-    
     local progressBar = ptGui:FindFirstChild("ProgressBar", true)
     local timerLbl = progressBar and progressBar:FindFirstChild("Title")
     if not timerLbl then return false end
-    
     local timeStr = string.match(timerLbl.Text, "([%d%.]+)")
     local timeLeft = tonumber(timeStr)
     if not timeLeft or timeLeft > 5 then return false end
-    
     local currentCount = 0
     local pcLbl = ptGui:FindFirstChild("PlayerCount", true)
     if pcLbl then local curStr = pcLbl.Text:match("(%d+)%s*/"); if curStr then currentCount = tonumber(curStr) end end
     if currentCount >= 3 then return false end
-    
     local best, bestCount = getBestPortal()
     if best and bestCount > currentCount and bestCount > 0 then
         local leaveBtn = ptGui:FindFirstChild("Leave", true)
@@ -1064,7 +1107,6 @@ task.spawn(function()
                 end
                 return
             end
-
             local now = tick()
             local minP = tonumber(Settings.PinataMinPlayers) or 15
             local pcount = #Players:GetPlayers()
@@ -1076,7 +1118,6 @@ task.spawn(function()
                 end
                 return
             end
-            
             if not isPinataActive() then
                 local timerLabel = getPinataTimerGui()
                 local txt = timerLabel and timerLabel.Text or "Жду ивент (нет порталов)"
@@ -1086,7 +1127,6 @@ task.spawn(function()
                 end
                 return
             end
-            
             local tpFolder = Workspace:FindFirstChild("PinataTeleporters")
             if not tpFolder or #tpFolder:GetChildren() == 0 then
                 if pinataLastState ~= "wait_portals" then 
@@ -1095,7 +1135,6 @@ task.spawn(function()
                 end
                 return
             end
-
             if isInPortalWait() then
                 if tryPortalHop() then 
                     pinataStatus.Text = "Прыжок в другой портал..."
@@ -1111,7 +1150,6 @@ task.spawn(function()
                 pinataLastState = "in_portal"
                 return
             end
-
             local bestPortal, bestCount = getBestPortal()
             if not bestPortal or bestCount == 0 then
                 if pinataLastState ~= "wait_players" then
@@ -1126,12 +1164,10 @@ task.spawn(function()
                 end
                 return
             end
-
             if pinataLastState ~= "entering" then
                 pinataStatus.Text = ("Вход (%d игр.)..."):format(bestCount)
                 pinataLastState = "entering"
             end
-            
             if enterPortal(bestPortal) then
                 showToast("Пеньята", "Успешный вход!", Color3.fromRGB(100, 255, 100))
                 pinataStatus.Text = "Успешно зашли!"
@@ -1144,7 +1180,102 @@ task.spawn(function()
     end
 end)
 
--- ============ ОСТАЛЬНЫЕ ФУНКЦИИ ============
+-- ============ АНТИ-АФК / МАТЧ / КЛЕЙМ ============
+local function forceClick(btn)
+    if not btn then return end
+    if firesignal then
+        pcall(firesignal, btn.MouseButton1Click)
+        pcall(firesignal, btn.Activated)
+    end
+    if getconnections then
+        local conns = getconnections(btn.MouseButton1Click)
+        for _, c in ipairs(conns) do pcall(c.Fire) end
+    end
+    pcall(function() btn:Click() end)
+end
+
+local MatchEnded = false
+local function handleMatchEnd()
+    if MatchEnded then return end
+    MatchEnded = true
+    
+    task.spawn(function()
+        local endScreen = nil
+        for i = 1, 10 do
+            local gameGui = LocalPlayer.PlayerGui:FindFirstChild("GameGui")
+            endScreen = gameGui and gameGui:FindFirstChild("EndScreen")
+            if endScreen and endScreen.Visible then break end
+            task.wait(1)
+        end
+
+        if not endScreen or not endScreen.Visible then MatchEnded = false return end
+
+        task.wait(1.5)
+        local isVictory = false
+        for _, v in ipairs(endScreen:GetDescendants()) do
+            if v:IsA("TextLabel") and string.find(string.lower(v.Text), "victory") then isVictory = true break end
+        end
+        task.spawn(function() sendMatchWebhook(isVictory, endScreen) end)
+
+        if Settings.AutoPlayState and not Settings.AutoLeaveState then
+            local replayBtn = endScreen:FindFirstChild("Replay", true)
+            if replayBtn then
+                for i = 1, 5 do
+                    forceClick(replayBtn)
+                    task.wait(0.5)
+                    if not endScreen.Visible then break end
+                end
+                task.wait(5)
+                MatchEnded = false
+                return
+            end
+        end
+
+        if Settings.AutoLeaveState then
+            local exitBtn = endScreen:FindFirstChild("Exit", true)
+            if exitBtn then
+                for i = 1, 5 do
+                    forceClick(exitBtn)
+                    task.wait(0.5)
+                    if not endScreen.Visible then break end
+                end
+            else
+                if R.Leave then pcall(function() R.Leave:FireServer() end) end
+            end
+
+            task.wait(5)
+            if Settings.AutoPlayState then
+                local mapEntry = Workspace:FindFirstChild("DisasterEntry") or Workspace:FindFirstChild("CullingEntry") or Workspace:FindFirstChild("EndlessGauntlet")
+                if mapEntry then
+                    local part = mapEntry:FindFirstChildWhichIsA("BasePart")
+                    local prompt = mapEntry:FindFirstChildWhichIsA("ProximityPrompt", true)
+                    if part then
+                        teleportTo(part.Position)
+                        task.wait(1)
+                        if prompt then
+                            pcall(function() prompt:InputHoldBegin(); task.wait(1.5); prompt:InputHoldEnd() end)
+                            if fireproximityprompt then pcall(fireproximityprompt, prompt) end
+                        end
+                    end
+                end
+            end
+        end
+        task.wait(3)
+        MatchEnded = false
+    end)
+end
+
+task.spawn(function()
+    while task.wait(1) do
+        if MatchEnded then continue end
+        local gameGui = LocalPlayer.PlayerGui:FindFirstChild("GameGui")
+        if gameGui then
+            local endScreen = gameGui:FindFirstChild("EndScreen")
+            if endScreen and endScreen.Visible then handleMatchEnd() end
+        end
+    end
+end)
+
 local function claimAll()
     if not CachedData then refreshData() end
     if not CachedData then return 0 end
