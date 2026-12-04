@@ -1,9 +1,10 @@
 -- ============================================================
--- Sorcerer TD | Premium Hub v6.2 (Fast Entry + No StartWave)
+-- Sorcerer TD | Premium Hub v6.1 (Fast & Verified Entry)
 -- ============================================================
--- [FIX] Убрана функция Auto-Start Wave (в игре есть только Auto-Skip)
 -- [FIX] Мгновенный вход в портал (спам кнопки + проверка GUI)
--- [NEW] Webhook, Toast, Auto-Claim, Anti-AFK
+-- [FIX] Строгая проверка на начало ивента ("Open")
+-- [NEW] Webhook, Toast, Auto-Claim, Anti-AFK, Server Hop
+-- [SAFE] Вся логика защищена от крашей Delta (pcall)
 -- ============================================================
 
 local Players = game:GetService("Players")
@@ -16,6 +17,7 @@ local TweenService = game:GetService("TweenService")
 local VirtualUser = game:GetService("VirtualUser")
 local LocalPlayer = Players.LocalPlayer
 
+-- Безопасная загрузка скрипта после телепорта
 local SCRIPT_URL = "https://raw.githubusercontent.com/gogokill1999-blip/sorcerer-td/refs/heads/main/script.lua"
 pcall(function()
     if queue_on_teleport then
@@ -57,7 +59,7 @@ local R = {
     RedeemCode = findRemote("RedeemCode", "RemoteFunction"),
     GetAllData = findRemote("GetAllData", "RemoteFunction"),
     Leave = getRemote("Remotes", "Leave"),
-    -- StartWave УДАЛЕН (В игре нет кнопки Start)
+    StartWave = findRemote("Start", "RemoteEvent"),
 }
 
 -- ============ DATA CACHE ============
@@ -73,7 +75,7 @@ task.spawn(refreshData)
 -- ============ SETTINGS ============
 local SETTINGS_FILE = "SorcererTD_Settings.json"
 local DefaultSettings = {
-    PinataState = false, AutoRestartState = false,
+    PinataState = false, AutoStartState = false, AutoRestartState = false,
     PinataAutoRejoin = false, PinataMinPlayers = 15, PinataRejoinMode = "Teleport (новый сервер)",
     CrateType = "GoldCrate", ShopItem = "CursedScroll",
     AnnShopItem = "AnniversaryCrystals", AnnShopQty = 1,
@@ -81,7 +83,7 @@ local DefaultSettings = {
     Scale = 1, PosX = 0.5, PosXOffset = -240, PosY = 0.5, PosYOffset = -160,
     AutoLeaveState = false, AutoPlayState = false, AutoPlayMap = "Disaster",
     AntiAFK = true, AutoClaim = false, WebhookEnabled = false, WebhookURL = "",
-    -- AutoStartState УДАЛЕН
+    LogMatch = true, LogPiñata = true
 }
 local Settings = {}
 for k, v in pairs(DefaultSettings) do Settings[k] = v end
@@ -191,7 +193,7 @@ local Title = Instance.new("TextLabel")
 Title.Size = UDim2.new(1, -100, 1, 0)
 Title.Position = UDim2.new(0, 20, 0, 0)
 Title.BackgroundTransparency = 1
-Title.Text = "Sorcerer Hub | v6.2 Fast"
+Title.Text = "Sorcerer Hub | v6.1 Fast"
 Title.TextColor3 = Color3.fromRGB(255, 255, 255)
 Title.TextSize = 16
 Title.Font = Enum.Font.GothamBold
@@ -654,19 +656,28 @@ local function isInLobby()
     return (Workspace:FindFirstChild("DisasterEntry") or Workspace:FindFirstChild("PinataTeleporters") or Workspace:FindFirstChild("CullingEntry")) ~= nil
 end
 
+-- ============ БЫСТРЫЙ ВХОД В ПОРТАЛ ============
 local function enterPortal(portal)
     local targetPart = portal:FindFirstChildWhichIsA("BasePart")
     local prompt = portal:FindFirstChildWhichIsA("ProximityPrompt", true)
     local char = LocalPlayer.Character
     local hrp = char and char:FindFirstChild("HumanoidRootPart")
+    
     if not (targetPart and prompt and hrp) then return false end
+
+    -- Телепорт к порталу
     teleportTo(targetPart.Position)
+    
+    -- Спамим кнопку входа с проверкой
     for i = 1, 15 do
         task.wait(0.15)
         triggerPrompt(prompt)
+        
         local pg = LocalPlayer:FindFirstChild("PlayerGui")
         local ptGui = pg and pg:FindFirstChild("PinataTeleport")
-        if ptGui and ptGui.Enabled then return true end
+        if ptGui and ptGui.Enabled then
+            return true -- Зашли!
+        end
     end
     return false
 end
@@ -694,6 +705,7 @@ end
 local function handleMatchEnd()
     if MatchEnded then return end
     MatchEnded = true
+    if autoStartState then autoStartState = false; saveSettings() end
     task.spawn(function()
         local gameGui = LocalPlayer.PlayerGui:FindFirstChild("GameGui")
         local endScreen = gameGui and gameGui:FindFirstChild("EndScreen")
@@ -906,6 +918,15 @@ task.spawn(function()
 end)
 
 -- ============ ОСТАЛЬНЫЕ ФУНКЦИИ ============
+local lastStartFire = 0
+task.spawn(function()
+    while task.wait(2) do
+        if autoStartState and not isInLobby() and tick() - lastStartFire > 8 then
+            if R.StartWave then lastStartFire = tick(); pcall(function() R.StartWave:FireServer() end) end
+        end
+    end
+end)
+
 local function claimAll()
     if not CachedData then refreshData() end
     if not CachedData then return 0 end
