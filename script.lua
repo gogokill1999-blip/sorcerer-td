@@ -1,9 +1,9 @@
 -- ============================================================
--- Sorcerer TD | Premium Hub v6.6 (Portal Desync Fix)
+-- Sorcerer TD | Premium Hub v6.7 (Fixed Piniata Loop)
 -- ============================================================
--- [FIX] Скрипт видит старт ивента по появлению порталов (игнорирует баг с таймером)
--- [FIX] Убран выбор карты
--- [FIX] Улучшен Auto-Leave и Auto-Play (Мега-Клик + цикл попыток)
+-- [FIX] Починен бесконечный цикл ожидания в Авто-Пеньяте
+-- [FIX] Авто-плей теперь корректно зажимает E при входе в матч
+-- [UP] Убраны сложные таймеры, логика стала прямой и надежной
 -- ============================================================
 
 local Players = game:GetService("Players")
@@ -91,7 +91,7 @@ pcall(function()
 end)
 local function saveSettings() pcall(function() writefile(SETTINGS_FILE, HttpService:JSONEncode(Settings)) end) end
 
--- ============ TOAST & WEBHOOK ============
+-- ============ UI BASE & TOAST ============
 local GUI_PARENT = LocalPlayer:WaitForChild("PlayerGui")
 local old = GUI_PARENT:FindFirstChild("SorcererTD_Hub")
 if old then old:Destroy() end
@@ -166,7 +166,7 @@ local function sendWebhook(title, desc, color)
     end)
 end
 
--- ============ UI BASE ============
+-- ============ MAIN UI ============
 local MainFrame = Instance.new("Frame")
 MainFrame.Size = UDim2.new(0, 540 * Settings.Scale, 0, 440 * Settings.Scale)
 MainFrame.Position = UDim2.new(Settings.PosX, Settings.PosXOffset, Settings.PosY, Settings.PosYOffset)
@@ -189,7 +189,7 @@ local Title = Instance.new("TextLabel")
 Title.Size = UDim2.new(1, -100, 1, 0)
 Title.Position = UDim2.new(0, 20, 0, 0)
 Title.BackgroundTransparency = 1
-Title.Text = "Sorcerer Hub | v6.6"
+Title.Text = "Sorcerer Hub | v6.7"
 Title.TextColor3 = Color3.fromRGB(255, 255, 255)
 Title.TextSize = 16
 Title.Font = Enum.Font.GothamBold
@@ -234,7 +234,6 @@ ContentArea.BackgroundTransparency = 1
 ContentArea.Parent = MainFrame
 
 local Tabs, TabButtons, CurrentTab = {}, {}, nil
-
 local function createTab(name)
     local Page = Instance.new("ScrollingFrame")
     Page.Size = UDim2.new(1, 0, 1, 0)
@@ -646,13 +645,11 @@ local function isInLobby()
     return (Workspace:FindFirstChild("DisasterEntry") or Workspace:FindFirstChild("PinataTeleporters") or Workspace:FindFirstChild("CullingEntry")) ~= nil
 end
 
--- ============ ФУНКЦИЯ ВХОДА (HOLD E) ============
 local function enterPortal(portal)
     local targetPart = portal:FindFirstChildWhichIsA("BasePart")
     local prompt = portal:FindFirstChildWhichIsA("ProximityPrompt", true)
     local char = LocalPlayer.Character
     local hrp = char and char:FindFirstChild("HumanoidRootPart")
-    
     if not (targetPart and prompt and hrp) then return false end
 
     teleportTo(targetPart.Position)
@@ -664,17 +661,11 @@ local function enterPortal(portal)
             task.wait(prompt.HoldDuration or 1.5)
             prompt:InputHoldEnd()
         end)
-
-        if fireproximityprompt then
-            pcall(fireproximityprompt, prompt)
-        end
-
+        if fireproximityprompt then pcall(fireproximityprompt, prompt) end
         task.wait(0.3)
         local pg = LocalPlayer:FindFirstChild("PlayerGui")
         local ptGui = pg and pg:FindFirstChild("PinataTeleport")
-        if ptGui and ptGui.Enabled then
-            return true
-        end
+        if ptGui and ptGui.Enabled then return true end
         task.wait(0.5)
     end
     return false
@@ -689,12 +680,10 @@ task.spawn(function()
     end
 end)
 
--- ============ MATCH END ============
+-- ============ MATCH END & AUTO PLAY ============
 local MatchEnded = false
-
 local function forceClick(btn)
     if not btn then return end
-    print("[Hub] Клик по кнопке: " .. btn.Name)
     if firesignal then
         pcall(firesignal, btn.MouseButton1Click)
         pcall(firesignal, btn.Activated)
@@ -721,10 +710,7 @@ local function handleMatchEnd()
             task.wait(1)
         end
 
-        if not endScreen or not endScreen.Visible then
-            MatchEnded = false
-            return
-        end
+        if not endScreen or not endScreen.Visible then MatchEnded = false return end
 
         task.wait(2)
 
@@ -760,11 +746,18 @@ local function handleMatchEnd()
                 local mapEntry = Workspace:FindFirstChild("DisasterEntry") or Workspace:FindFirstChild("CullingEntry") or Workspace:FindFirstChild("EndlessGauntlet")
                 if mapEntry then
                     local part = mapEntry:FindFirstChildWhichIsA("BasePart")
-                    if part then teleportTo(part.Position) end
+                    local prompt = mapEntry:FindFirstChildWhichIsA("ProximityPrompt", true)
+                    if part then
+                        teleportTo(part.Position)
+                        task.wait(1)
+                        if prompt then
+                            pcall(function() prompt:InputHoldBegin(); task.wait(1.5); prompt:InputHoldEnd() end)
+                            if fireproximityprompt then pcall(fireproximityprompt, prompt) end
+                        end
+                    end
                 end
             end
         end
-        
         task.wait(3)
         MatchEnded = false
     end)
@@ -781,11 +774,9 @@ task.spawn(function()
     end
 end)
 
--- ============ SMART PINIATA ============
+-- ============ SMART PINIATA (ПОЧИНЕНО) ============
 local pinataRejoinCooldown = 0
 local pinataLastState = ""
-local pinataRushStartTime = nil
-local portalSearchStartTime = nil
 
 local function getPinataTimerGui()
     local info = Workspace:FindFirstChild("PinataInfo")
@@ -805,19 +796,12 @@ local function getPinataTimerGui()
     return nil
 end
 
--- ИСПРАВЛЕНИЕ БАГА С ТАЙМЕРОМ: Сначала проверяем наличие порталов
 local function isPinataActive()
-    -- 1. Если порталы появились, значит ивент 100% активен (игнорируем тупящий таймер)
     local tpFolder = Workspace:FindFirstChild("PinataTeleporters")
-    if tpFolder and #tpFolder:GetChildren() > 0 then
-        return true
-    end
-
-    -- 2. Если порталов нет, смотрим на текст таймера
+    if tpFolder and #tpFolder:GetChildren() > 0 then return true end
     local timerLabel = getPinataTimerGui()
     if not timerLabel then return false end 
-    
-    local text = string.lower(timerLabel.Text)
+    local text = string.lower(timerLabel.Text or "")
     if string.find(text, "next") or string.find(text, "in:") then return false end
     if string.find(text, "open") then return true end
     return false
@@ -829,7 +813,7 @@ local function doPinataRejoin()
     local ptGui = pg and pg:FindFirstChild("PinataTeleport")
     if ptGui and ptGui.Enabled then
         local leaveBtn = ptGui:FindFirstChild("Leave", true)
-        if leaveBtn then pcall(function() firesignal(leaveBtn.MouseButton1Click) end) else if R.Leave then pcall(function() R.Leave:FireServer() end) end end
+        if leaveBtn then pcall(function() forceClick(leaveBtn) end) else if R.Leave then pcall(function() R.Leave:FireServer() end) end end
         task.wait(2.5)
     end
     task.wait(1.5)
@@ -864,7 +848,7 @@ local function tryPortalHop()
     local best, bestCount = getBestPortal()
     if best and bestCount > currentCount and bestCount > 0 then
         local leaveBtn = ptGui:FindFirstChild("Leave", true)
-        if leaveBtn then pcall(function() firesignal(leaveBtn.MouseButton1Click) end) else if R.Leave then pcall(function() R.Leave:FireServer() end) end end
+        if leaveBtn then pcall(function() forceClick(leaveBtn) end) else if R.Leave then pcall(function() R.Leave:FireServer() end) end end
         task.wait(1)
         if enterPortal(best) then return true end
     end
@@ -873,103 +857,91 @@ end
 
 task.spawn(function()
     while task.wait(1) do
-        if not pinataAutoState then
-            if pinataLastState ~= "off" then pinataStatus.Text = "Авто-пеньята выключена"; pinataLastState = "off" end
-            pinataRushStartTime = nil; portalSearchStartTime = nil
-            continue
-        end
-        if not isInLobby() then
-            if pinataLastState ~= "in_match" then pinataStatus.Text = "В матче (ожидание лобби)"; pinataLastState = "in_match" end
-            pinataRushStartTime = nil; portalSearchStartTime = nil
-            continue
-        end
-        if not isPinataActive() then
-            local timerLabel = getPinataTimerGui()
-            pinataStatus.Text = timerLabel and timerLabel.Text or "Жду информацию о пеньяте..."
-            pinataLastState = "wait_event"
-            pinataRushStartTime = nil; portalSearchStartTime = nil
-            continue
-        end
-        
-        if not pinataRushStartTime then pinataRushStartTime = tick() end
-        local timeSinceEventStart = tick() - pinataRushStartTime
-        local now = tick()
-        local minP = tonumber(Settings.PinataMinPlayers) or 15
-        local pcount = #Players:GetPlayers()
-        local pg = LocalPlayer:FindFirstChild("PlayerGui")
-        local ptGui = pg and pg:FindFirstChild("PinataTeleport")
-        local inPortal = ptGui and ptGui.Enabled
-
-        if inPortal then
-            if tryPortalHop() then task.wait(2); continue
-            else
-                local currentCount = 0
-                local pcLbl = ptGui:FindFirstChild("PlayerCount", true)
-                if pcLbl then local curStr = pcLbl.Text:match("(%d+)%s*/"); if curStr then currentCount = tonumber(curStr) end end
-                if autoRejoinState and currentCount < 3 and now > pinataRejoinCooldown then
-                    pinataRejoinCooldown = now + 30
-                    doPinataRejoin()
-                    task.wait(10)
-                    continue
-                else
-                    local progressBar = ptGui:FindFirstChild("ProgressBar", true)
-                    local timerLbl = progressBar and progressBar:FindFirstChild("Title")
-                    pinataStatus.Text = "В портале, ожидание: " .. (timerLbl and timerLbl.Text or "...")
-                    pinataLastState = "in_portal_wait"
-                    pinataRushStartTime = nil; portalSearchStartTime = nil
-                    continue
+        pcall(function()
+            if not pinataAutoState then
+                if pinataLastState ~= "off" then 
+                    pinataStatus.Text = "Выключено"
+                    pinataLastState = "off" 
                 end
+                return
             end
-        end
 
-        local tpFolder = Workspace:FindFirstChild("PinataTeleporters")
-        if not tpFolder or #tpFolder:GetChildren() == 0 then
-            if pinataLastState ~= "wait_portals" then pinataStatus.Text = "Событие активно, жду порталы..."; pinataLastState = "wait_portals" end
-            continue
-        end
-
-        local bestPortal, bestCount = getBestPortal()
-        if not bestPortal or bestCount == 0 then
-            portalSearchStartTime = nil
-            if timeSinceEventStart < 30 then
-                pinataStatus.Text = ("Порталы пусты. Ждем (%d сек)"):format(math.ceil(30 - timeSinceEventStart))
-                task.wait(1); continue
-            elseif timeSinceEventStart >= 45 then
-                if autoRejoinState and Settings.PinataRejoinMode ~= "Wait (ничего не делать)" then
-                    pinataRejoinCooldown = tick() + 30
-                    doPinataRejoin()
-                    task.wait(10); continue
-                else
-                    pinataStatus.Text = "Порталы пусты, авто-реджойн выкл."; task.wait(1); continue
+            local now = tick()
+            local minP = tonumber(Settings.PinataMinPlayers) or 15
+            local pcount = #Players:GetPlayers()
+            
+            if not isInLobby() then
+                if pinataLastState ~= "in_match" then 
+                    pinataStatus.Text = "В матче (ожидание лобби)"
+                    pinataLastState = "in_match" 
                 end
-            else
-                pinataStatus.Text = ("Нет игроков. Реджойн через %d сек"):format(math.ceil(45 - timeSinceEventStart))
-                task.wait(1); continue
-            end
-        end
-
-        if bestCount > 0 then
-            if bestCount >= 5 or timeSinceEventStart >= 25 then portalSearchStartTime = nil
-            else
-                if not portalSearchStartTime then portalSearchStartTime = tick() end
-                if tick() - portalSearchStartTime < 8 then
-                    pinataStatus.Text = ("Ждем заполнения (%d/8) - %d игр."):format(tick() - portalSearchStartTime, bestCount)
-                    task.wait(1); continue
-                end
+                return
             end
             
-            pinataStatus.Text = ("Попытка входа (%d игр.)..."):format(bestCount)
-            pinataLastState = "entering"
-            if enterPortal(bestPortal) then
-                pinataStatus.Text = "Успешно зашли в портал!"
-                showToast("Пеньята", "Успешный вход!", Color3.fromRGB(100, 255, 100))
-                task.wait(2)
-            else
-                pinataStatus.Text = "Не удалось зайти, пробуем еще..."
-                task.wait(1)
+            if not isPinataActive() then
+                local timerLabel = getPinataTimerGui()
+                local txt = timerLabel and timerLabel.Text or "Жду ивент (нет порталов)"
+                if pinataLastState ~= txt then
+                    pinataStatus.Text = txt
+                    pinataLastState = txt
+                end
+                return
             end
-            pinataLastState = ""; pinataRushStartTime = nil; portalSearchStartTime = nil
-        end
+            
+            local tpFolder = Workspace:FindFirstChild("PinataTeleporters")
+            if not tpFolder or #tpFolder:GetChildren() == 0 then
+                if pinataLastState ~= "wait_portals" then 
+                    pinataStatus.Text = "Ивент активен, жду порталы..."
+                    pinataLastState = "wait_portals" 
+                end
+                return
+            end
+
+            local pg = LocalPlayer:FindFirstChild("PlayerGui")
+            local ptGui = pg and pg:FindFirstChild("PinataTeleport")
+            if ptGui and ptGui.Enabled then
+                if tryPortalHop() then 
+                    pinataStatus.Text = "Прыжок в другой портал..."
+                    task.wait(2)
+                    return 
+                end
+                local progressBar = ptGui:FindFirstChild("ProgressBar", true)
+                local timerLbl = progressBar and progressBar:FindFirstChild("Title")
+                local txt = timerLbl and timerLbl.Text or "..."
+                pinataStatus.Text = "В портале: " .. txt
+                pinataLastState = "in_portal"
+                return
+            end
+
+            local bestPortal, bestCount = getBestPortal()
+            if not bestPortal or bestCount == 0 then
+                if pinataLastState ~= "wait_players" then
+                    pinataStatus.Text = "Жду игроков в порталах..."
+                    pinataLastState = "wait_players"
+                end
+                if autoRejoinState and pcount < minP and now > pinataRejoinCooldown then
+                    pinataRejoinCooldown = now + 30
+                    pinataStatus.Text = ("Реджойн (%d/%d игр.)..."):format(pcount, minP)
+                    doPinataRejoin()
+                    task.wait(10)
+                end
+                return
+            end
+
+            if pinataLastState ~= "entering" then
+                pinataStatus.Text = ("Вход (%d игр.)..."):format(bestCount)
+                pinataLastState = "entering"
+            end
+            
+            if enterPortal(bestPortal) then
+                showToast("Пеньята", "Успешный вход!", Color3.fromRGB(100, 255, 100))
+                pinataStatus.Text = "Успешно зашли!"
+            else
+                pinataStatus.Text = "Ошибка входа, пробуем снова..."
+                task.wait(2)
+            end
+            pinataLastState = ""
+        end)
     end
 end)
 
@@ -978,7 +950,15 @@ local function claimAll()
     if not CachedData then refreshData() end
     if not CachedData then return 0 end
     local fired = 0
-    if R.ClaimGift then for i = 1, 20 do pcall(function() R.ClaimGift:InvokeServer(i) end); task.wait(0.05) end end
+    if R.ClaimGift then 
+        local pg = CachedData.PlaytimeGifts
+        if pg and type(pg.ClaimedGifts) == "table" then
+            for i, claimed in ipairs(pg.ClaimedGifts) do
+                if not claimed then pcall(function() R.ClaimGift:InvokeServer(i) end); fired = fired + 1; task.wait(0.05) end
+            end
+        end
+        for i = 1, 20 do pcall(function() R.ClaimGift:InvokeServer(i) end); task.wait(0.05) end 
+    end
     if R.ClaimDaily then pcall(function() R.ClaimDaily:FireServer() end) end
     if R.ClaimBattlepass and type(CachedData.Battlepass) == "table" then
         for season, sdata in pairs(CachedData.Battlepass) do
