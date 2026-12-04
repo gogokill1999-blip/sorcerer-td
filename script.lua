@@ -1,10 +1,7 @@
 -- ============================================================
--- Sorcerer TD | Premium Hub v6.1 (Fast & Verified Entry)
+-- Sorcerer TD | Premium Hub v6.3 (Hold E Simulation)
 -- ============================================================
--- [FIX] Мгновенный вход в портал (спам кнопки + проверка GUI)
--- [FIX] Строгая проверка на начало ивента ("Open")
--- [NEW] Webhook, Toast, Auto-Claim, Anti-AFK, Server Hop
--- [SAFE] Вся логика защищена от крашей Delta (pcall)
+-- [FIX] Эмуляция удержания кнопки (InputHoldBegin/End) для обхода защиты
 -- ============================================================
 
 local Players = game:GetService("Players")
@@ -17,7 +14,6 @@ local TweenService = game:GetService("TweenService")
 local VirtualUser = game:GetService("VirtualUser")
 local LocalPlayer = Players.LocalPlayer
 
--- Безопасная загрузка скрипта после телепорта
 local SCRIPT_URL = "https://raw.githubusercontent.com/gogokill1999-blip/sorcerer-td/refs/heads/main/script.lua"
 pcall(function()
     if queue_on_teleport then
@@ -59,7 +55,6 @@ local R = {
     RedeemCode = findRemote("RedeemCode", "RemoteFunction"),
     GetAllData = findRemote("GetAllData", "RemoteFunction"),
     Leave = getRemote("Remotes", "Leave"),
-    StartWave = findRemote("Start", "RemoteEvent"),
 }
 
 -- ============ DATA CACHE ============
@@ -75,7 +70,7 @@ task.spawn(refreshData)
 -- ============ SETTINGS ============
 local SETTINGS_FILE = "SorcererTD_Settings.json"
 local DefaultSettings = {
-    PinataState = false, AutoStartState = false, AutoRestartState = false,
+    PinataState = false, AutoRestartState = false,
     PinataAutoRejoin = false, PinataMinPlayers = 15, PinataRejoinMode = "Teleport (новый сервер)",
     CrateType = "GoldCrate", ShopItem = "CursedScroll",
     AnnShopItem = "AnniversaryCrystals", AnnShopQty = 1,
@@ -83,7 +78,6 @@ local DefaultSettings = {
     Scale = 1, PosX = 0.5, PosXOffset = -240, PosY = 0.5, PosYOffset = -160,
     AutoLeaveState = false, AutoPlayState = false, AutoPlayMap = "Disaster",
     AntiAFK = true, AutoClaim = false, WebhookEnabled = false, WebhookURL = "",
-    LogMatch = true, LogPiñata = true
 }
 local Settings = {}
 for k, v in pairs(DefaultSettings) do Settings[k] = v end
@@ -193,7 +187,7 @@ local Title = Instance.new("TextLabel")
 Title.Size = UDim2.new(1, -100, 1, 0)
 Title.Position = UDim2.new(0, 20, 0, 0)
 Title.BackgroundTransparency = 1
-Title.Text = "Sorcerer Hub | v6.1 Fast"
+Title.Text = "Sorcerer Hub | v6.3 Hold"
 Title.TextColor3 = Color3.fromRGB(255, 255, 255)
 Title.TextSize = 16
 Title.Font = Enum.Font.GothamBold
@@ -460,7 +454,7 @@ addTabButton("Settings")
 
 -- ============ FARM TAB ============
 local farmPage = Tabs["Farm"]
-local pinataCard = createCard(farmPage, "Авто-Пеньята (Smart + Fast Entry)", 195)
+local pinataCard = createCard(farmPage, "Авто-Пеньята (Smart + Hold E)", 195)
 local pinataAutoState = Settings.PinataState
 local pinataBtn = createBtn(pinataCard, pinataAutoState and "ВКЛ" or "ВЫКЛ", UDim2.new(0, 15, 0, 35), UDim2.new(0, 130, 0, 28))
 pinataBtn.BackgroundColor3 = pinataAutoState and Color3.fromRGB(40, 150, 60) or Color3.fromRGB(150, 50, 50)
@@ -647,16 +641,11 @@ local function getBestPortal()
     return best, highest
 end
 
-local function triggerPrompt(prompt)
-    if not prompt then return end
-    if fireproximityprompt then pcall(fireproximityprompt, prompt) end
-end
-
 local function isInLobby()
     return (Workspace:FindFirstChild("DisasterEntry") or Workspace:FindFirstChild("PinataTeleporters") or Workspace:FindFirstChild("CullingEntry")) ~= nil
 end
 
--- ============ БЫСТРЫЙ ВХОД В ПОРТАЛ ============
+-- ============ НОВАЯ ФУНКЦИЯ ВХОДА (ЭМУЛЯЦИЯ УДЕРЖАНИЯ) ============
 local function enterPortal(portal)
     local targetPart = portal:FindFirstChildWhichIsA("BasePart")
     local prompt = portal:FindFirstChildWhichIsA("ProximityPrompt", true)
@@ -665,21 +654,36 @@ local function enterPortal(portal)
     
     if not (targetPart and prompt and hrp) then return false end
 
-    -- Телепорт к порталу
+    -- 1. Телепорт к порталу и ожидание приземления
     teleportTo(targetPart.Position)
-    
-    -- Спамим кнопку входа с проверкой
-    for i = 1, 15 do
-        task.wait(0.15)
-        triggerPrompt(prompt)
-        
+    task.wait(0.4)
+
+    -- 2. Пытаемся зажать кнопку (до 3 попыток)
+    for i = 1, 3 do
+        -- Эмуляция зажатия E
+        pcall(function()
+            prompt:InputHoldBegin()
+            task.wait(prompt.HoldDuration or 1.5) -- Ждем столько, сколько просит игра
+            prompt:InputHoldEnd()
+        end)
+
+        -- Дополнительно жмем fireproximityprompt (на всякий случай)
+        if fireproximityprompt then
+            pcall(fireproximityprompt, prompt)
+        end
+
+        -- 3. Проверяем, открылось ли окно портала
+        task.wait(0.3)
         local pg = LocalPlayer:FindFirstChild("PlayerGui")
         local ptGui = pg and pg:FindFirstChild("PinataTeleport")
         if ptGui and ptGui.Enabled then
-            return true -- Зашли!
+            return true -- Успех!
         end
+        
+        task.wait(0.5) -- Пауза перед новой попыткой
     end
-    return false
+    
+    return false -- Не удалось зайти
 end
 
 -- ============ ANTI-AFK ============
@@ -705,7 +709,6 @@ end
 local function handleMatchEnd()
     if MatchEnded then return end
     MatchEnded = true
-    if autoStartState then autoStartState = false; saveSettings() end
     task.spawn(function()
         local gameGui = LocalPlayer.PlayerGui:FindFirstChild("GameGui")
         local endScreen = gameGui and gameGui:FindFirstChild("EndScreen")
@@ -918,15 +921,6 @@ task.spawn(function()
 end)
 
 -- ============ ОСТАЛЬНЫЕ ФУНКЦИИ ============
-local lastStartFire = 0
-task.spawn(function()
-    while task.wait(2) do
-        if autoStartState and not isInLobby() and tick() - lastStartFire > 8 then
-            if R.StartWave then lastStartFire = tick(); pcall(function() R.StartWave:FireServer() end) end
-        end
-    end
-end)
-
 local function claimAll()
     if not CachedData then refreshData() end
     if not CachedData then return 0 end
