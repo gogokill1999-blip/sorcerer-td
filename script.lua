@@ -1,8 +1,8 @@
 -- ============================================================
--- Sorcerer TD | Premium Hub v6.4 (Text Case Fix)
+-- Sorcerer TD | Premium Hub v6.5 (Fixed End-Screen & Clean Map)
 -- ============================================================
--- [FIX] Исправлено распознавание текста "Open" (регистр букв)
--- [FIX] Эмуляция удержания кнопки (InputHoldBegin/End)
+-- [FIX] Убран выбор карты
+-- [FIX] Улучшен Auto-Leave и Auto-Play (Мега-Клик + цикл попыток)
 -- ============================================================
 
 local Players = game:GetService("Players")
@@ -77,7 +77,7 @@ local DefaultSettings = {
     AnnShopItem = "AnniversaryCrystals", AnnShopQty = 1,
     RollUUID = "", RollTarget = "", RollDelay = 0.5,
     Scale = 1, PosX = 0.5, PosXOffset = -240, PosY = 0.5, PosYOffset = -160,
-    AutoLeaveState = false, AutoPlayState = false, AutoPlayMap = "Disaster",
+    AutoLeaveState = false, AutoPlayState = false, -- AutoPlayMap убран
     AntiAFK = true, AutoClaim = false, WebhookEnabled = false, WebhookURL = "",
 }
 local Settings = {}
@@ -188,7 +188,7 @@ local Title = Instance.new("TextLabel")
 Title.Size = UDim2.new(1, -100, 1, 0)
 Title.Position = UDim2.new(0, 20, 0, 0)
 Title.BackgroundTransparency = 1
-Title.Text = "Sorcerer Hub | v6.4"
+Title.Text = "Sorcerer Hub | v6.5"
 Title.TextColor3 = Color3.fromRGB(255, 255, 255)
 Title.TextSize = 16
 Title.Font = Enum.Font.GothamBold
@@ -498,7 +498,7 @@ local claimStatus = createLabel(claimCard, "", UDim2.new(0, 15, 0, 68), UDim2.ne
 
 -- ============ MAP TAB ============
 local mapPage = Tabs["Map"]
-local postMatchCard = createCard(mapPage, "После матча (Auto-Leave / Auto-Play)", 135)
+local postMatchCard = createCard(mapPage, "После матча (Auto-Leave / Auto-Play)", 105)
 local autoLeaveState = Settings.AutoLeaveState
 local autoLeaveBtn = createBtn(postMatchCard, autoLeaveState and "ВКЛ" or "ВЫКЛ", UDim2.new(0, 15, 0, 35), UDim2.new(0, 55, 0, 28))
 autoLeaveBtn.BackgroundColor3 = autoLeaveState and Color3.fromRGB(40, 150, 60) or Color3.fromRGB(150, 50, 50)
@@ -521,8 +521,7 @@ autoPlayBtn.MouseButton1Click:Connect(function()
     autoPlayBtn.BackgroundColor3 = autoPlayState and Color3.fromRGB(40, 150, 60) or Color3.fromRGB(150, 50, 50)
     saveSettings()
 end)
-createLabel(postMatchCard, "Авто-плей (рестарт):", UDim2.new(0, 80, 0, 75), UDim2.new(0, 200, 0, 16))
-local mapSelectBox = createInputWithSelector(postMatchCard, Settings.AutoPlayMap, UDim2.new(0, 15, 0, 95), 180, "Map", function() return {"Disaster", "Culling", "Endless"} end, "Карта", function(val) Settings.AutoPlayMap = val; saveSettings() end)
+createLabel(postMatchCard, "Авто-плей (рестарт / любая карта):", UDim2.new(0, 80, 0, 75), UDim2.new(0, 250, 0, 16))
 
 -- ============ SHOP TAB ============
 local shopPage = Tabs["Shop"]
@@ -689,13 +688,21 @@ task.spawn(function()
     end
 end)
 
--- ============ MATCH END ============
+-- ============ MATCH END (ИСПРАВЛЕНО) ============
 local MatchEnded = false
+
 local function forceClick(btn)
     if not btn then return end
+    print("[Hub] Клик по кнопке: " .. btn.Name)
+    if firesignal then
+        pcall(firesignal, btn.MouseButton1Click)
+        pcall(firesignal, btn.Activated)
+    end
     if getconnections then
         local conns = getconnections(btn.MouseButton1Click)
         for _, c in ipairs(conns) do pcall(c.Fire) end
+        local connsAct = getconnections(btn.Activated)
+        for _, c in ipairs(connsAct) do pcall(c.Fire) end
     end
     pcall(function() btn:Click() end)
 end
@@ -703,28 +710,65 @@ end
 local function handleMatchEnd()
     if MatchEnded then return end
     MatchEnded = true
+    
     task.spawn(function()
-        local gameGui = LocalPlayer.PlayerGui:FindFirstChild("GameGui")
-        local endScreen = gameGui and gameGui:FindFirstChild("EndScreen")
-        if not endScreen then MatchEnded = false; return end
-        task.wait(3)
-        if Settings.AutoPlayState and not Settings.AutoLeaveState then
-            local replayBtn = endScreen:FindFirstChild("Replay")
-            if replayBtn then forceClick(replayBtn); task.wait(5); MatchEnded = false; return end
+        -- Ждем появления экрана (до 10 сек)
+        local endScreen = nil
+        for i = 1, 10 do
+            local gameGui = LocalPlayer.PlayerGui:FindFirstChild("GameGui")
+            endScreen = gameGui and gameGui:FindFirstChild("EndScreen")
+            if endScreen and endScreen.Visible then break end
+            task.wait(1)
         end
-        if Settings.AutoLeaveState then
-            local exitBtn = endScreen:FindFirstChild("Exit")
-            if exitBtn then forceClick(exitBtn) else if R.Leave then pcall(function() R.Leave:FireServer() end) end end
-            task.wait(5)
-            if Settings.AutoPlayState then
-                local map = Settings.AutoPlayMap or "Disaster"
-                local entryName = "DisasterEntry"
-                if map == "Culling" then entryName = "CullingEntry" elseif map == "Endless" then entryName = "EndlessGauntlet" end
-                local entry = Workspace:FindFirstChild(entryName)
-                if entry then local part = entry:FindFirstChildWhichIsA("BasePart"); if part then teleportTo(part.Position) end end
+
+        if not endScreen or not endScreen.Visible then
+            MatchEnded = false
+            return
+        end
+
+        task.wait(2) -- Даем игре отвиснуть
+
+        -- АВТО-ПЛЕЙ (РЕСТАРТ)
+        if Settings.AutoPlayState and not Settings.AutoLeaveState then
+            local replayBtn = endScreen:FindFirstChild("Replay", true)
+            if replayBtn then
+                for i = 1, 5 do
+                    forceClick(replayBtn)
+                    task.wait(0.5)
+                    if not endScreen.Visible then break end
+                end
+                task.wait(5)
+                MatchEnded = false
+                return
             end
         end
-        task.wait(5)
+
+        -- АВТО-ВЫХОД В ЛОББИ
+        if Settings.AutoLeaveState then
+            local exitBtn = endScreen:FindFirstChild("Exit", true)
+            if exitBtn then
+                for i = 1, 5 do
+                    forceClick(exitBtn)
+                    task.wait(0.5)
+                    if not endScreen.Visible then break end
+                end
+            else
+                if R.Leave then pcall(function() R.Leave:FireServer() end) end
+            end
+
+            task.wait(5) -- Ждем прогрузки лобби
+
+            -- Если после выхода нужен авто-плей (любая карта)
+            if Settings.AutoPlayState then
+                local mapEntry = Workspace:FindFirstChild("DisasterEntry") or Workspace:FindFirstChild("CullingEntry") or Workspace:FindFirstChild("EndlessGauntlet")
+                if mapEntry then
+                    local part = mapEntry:FindFirstChildWhichIsA("BasePart")
+                    if part then teleportTo(part.Position) end
+                end
+            end
+        end
+        
+        task.wait(3)
         MatchEnded = false
     end)
 end
@@ -746,40 +790,28 @@ local pinataLastState = ""
 local pinataRushStartTime = nil
 local portalSearchStartTime = nil
 
--- ИСПРАВЛЕННЫЙ ПОИСК ГУИ (С проверкой на оба пути)
 local function getPinataTimerGui()
     local info = Workspace:FindFirstChild("PinataInfo")
     if not info then return nil end
     local rushInfo = info:FindFirstChild("PinataRushInfo")
     if not rushInfo then return nil end
-    
-    -- Основной путь
     local timer = rushInfo:FindFirstChild("Timer")
     if timer then
         local bbGui = timer:FindFirstChild("BillboardGui")
-        if bbGui and bbGui:FindFirstChild("Title") then
-            return bbGui.Title
-        end
+        if bbGui and bbGui:FindFirstChild("Title") then return bbGui.Title end
     end
-    
-    -- Запасной путь (если игра переименует)
     local bb = rushInfo:FindFirstChild("Billboard")
     if bb then
         local bbGui = bb:FindFirstChild("BillboardGui")
-        if bbGui and bbGui:FindFirstChild("Title") then
-            return bbGui.Title
-        end
+        if bbGui and bbGui:FindFirstChild("Title") then return bbGui.Title end
     end
     return nil
 end
 
--- ИСПРАВЛЕННАЯ ПРОВЕРКА (Приводим к нижнему регистру)
 local function isPinataActive()
     local timerLabel = getPinataTimerGui()
     if not timerLabel then return false end 
-    
-    local text = string.lower(timerLabel.Text) -- Всё в нижний регистр
-    
+    local text = string.lower(timerLabel.Text)
     if string.find(text, "next") or string.find(text, "in:") then return false end
     if string.find(text, "open") then return true end
     return false
