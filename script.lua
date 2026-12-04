@@ -1,9 +1,9 @@
 -- ============================================================
--- Sorcerer TD | Premium Hub v7.0 (Webhook Events + Pro Anti-AFK)
+-- Sorcerer TD | Premium Hub v7.1 (Webhook Fix + Console Log)
 -- ============================================================
--- [NEW] Красивые Webhook-уведомления (Победа/Поражение, Вход в Пеньяту)
--- [NEW] Кнопка "Тест Webhook" в настройках
--- [NEW] Pro Anti-AFK (Эмуляция клавиш + мыши)
+-- [FIX] Webhook теперь использует syn.request/request (Delta fix)
+-- [FIX] Anti-AFK теперь каждые 10 минут (было 25 сек)
+-- [NEW] Подробный вывод ошибок в консоль (F9)
 -- ============================================================
 
 local Players = game:GetService("Players")
@@ -81,9 +81,8 @@ local DefaultSettings = {
     Scale = 1, PosX = 0.5, PosXOffset = -240, PosY = 0.5, PosYOffset = -160,
     AutoLeaveState = false, AutoPlayState = false,
     AntiAFK = true, AutoClaim = false, 
-    
     WebhookEnabled = false, WebhookURL = "",
-    WebhookMatch = true, WebhookPortal = true -- Новые тумблеры для вебхука
+    WebhookMatch = true, WebhookPortal = true
 }
 local Settings = {}
 for k, v in pairs(DefaultSettings) do Settings[k] = v end
@@ -159,32 +158,97 @@ local function showToast(title, msg, color)
     end)
 end
 
--- ============ WEBHOOK SYSTEM ============
+-- ============ WEBHOOK SYSTEM (ИСПРАВЛЕНО) ============
+local function buildPayload(title, desc, color)
+    local timestamp = "2024-01-01T00:00:00Z"
+    pcall(function() timestamp = os.date("!%Y-%m-%dT%H:%M:%SZ") end)
+    return HttpService:JSONEncode({
+        username = "Sorcerer TD | Hub",
+        embeds = {{ 
+            title = title, 
+            description = desc, 
+            color = color or 3447003, 
+            footer = { text = "v7.1 | " .. os.date("%H:%M:%S") },
+            timestamp = timestamp
+        }}
+    })
+end
+
 local function sendWebhook(title, desc, color)
-    if not Settings.WebhookEnabled or Settings.WebhookURL == "" then return end
+    if not Settings.WebhookEnabled then 
+        print("[Webhook] Отключен в настройках")
+        return
+    end
+    if Settings.WebhookURL == "" then 
+        print("[Webhook] URL пустой")
+        return
+    end
+    
     task.spawn(function()
-        pcall(function()
-            HttpService:PostAsync(Settings.WebhookURL, HttpService:JSONEncode({
-                username = "Sorcerer TD | Hub",
-                embeds = {{ 
-                    title = title, 
-                    description = desc, 
-                    color = color or 3447003, 
-                    footer = { text = "v7.0 | " .. os.date("%H:%M:%S") },
-                    timestamp = DateTime.now():ToIsoDate()
-                }}
-            }), Enum.HttpContentType.ApplicationJson)
-        end)
+        local body = buildPayload(title, desc, color)
+        local sent = false
+        
+        -- Попытка 1: syn.request
+        if not sent and syn and syn.request then
+            local ok, res = pcall(function()
+                return syn.request({Url = Settings.WebhookURL, Method = "POST", Headers = {["Content-Type"] = "application/json"}, Body = body})
+            end)
+            if ok and res and (res.StatusCode == 200 or res.StatusCode == 204) then
+                sent = true
+                print("[Webhook] ✓ Отправлено через syn.request")
+            else
+                print("[Webhook] ✗ syn.request:", ok, res and res.StatusCode, res and tostring(res.Body))
+            end
+        end
+        
+        -- Попытка 2: request
+        if not sent and type(request) == "function" then
+            local ok, res = pcall(function()
+                return request({Url = Settings.WebhookURL, Method = "POST", Headers = {["Content-Type"] = "application/json"}, Body = body})
+            end)
+            if ok and res and (res.StatusCode == 200 or res.StatusCode == 204) then
+                sent = true
+                print("[Webhook] ✓ Отправлено через request")
+            else
+                print("[Webhook] ✗ request:", ok, res and res.StatusCode)
+            end
+        end
+        
+        -- Попытка 3: http_request
+        if not sent and type(http_request) == "function" then
+            local ok, res = pcall(function()
+                return http_request({Url = Settings.WebhookURL, Method = "POST", Headers = {["Content-Type"] = "application/json"}, Body = body})
+            end)
+            if ok and res and (res.StatusCode == 200 or res.StatusCode == 204) then
+                sent = true
+                print("[Webhook] ✓ Отправлено через http_request")
+            else
+                print("[Webhook] ✗ http_request:", ok, res and res.StatusCode)
+            end
+        end
+        
+        -- Попытка 4: HttpService (fallback)
+        if not sent then
+            local ok, err = pcall(function()
+                HttpService:PostAsync(Settings.WebhookURL, body, Enum.HttpContentType.ApplicationJson)
+            end)
+            if ok then
+                sent = true
+                print("[Webhook] ✓ Отправлено через HttpService")
+            else
+                print("[Webhook] ✗ HttpService:", err)
+            end
+        end
+        
+        if not sent then
+            print("[Webhook] ❌ ВСЕ МЕТОДЫ ПРОВАЛИЛИСЬ! Delta блокирует HTTP запросы.")
+        end
     end)
 end
 
 local function sendMatchWebhook(isVictory, endScreen)
     if not Settings.WebhookMatch then return end
-    
-    local stage, time, waves, matches, coins = "Unknown", "0:00", "0", "0", "0"
-    local playerName = LocalPlayer.Name
-    
-    -- Парсим текст с экрана
+    local stage, time, waves, coins = "Unknown", "0:00", "0", "0"
     for _, v in ipairs(endScreen:GetDescendants()) do
         if v:IsA("TextLabel") then
             local txt = v.Text
@@ -194,22 +258,15 @@ local function sendMatchWebhook(isVictory, endScreen)
             if string.find(txt, "Coins") and string.match(txt, "%d+") then coins = string.match(txt, "(%d+)") or coins end
         end
     end
-
-    -- Форматируем красивое сообщение как на фото
-    local title = isVictory and "Sorcerer Tower Defense | Victory" or "Sorcerer Tower Defense | Defeat"
+    local title = isVictory and "🏆 Sorcerer Tower Defense | Victory" or "💀 Sorcerer Tower Defense | Defeat"
     local color = isVictory and 65280 or 16711680
-    local desc = string.format(
-        "**Stage:** %s\n\n**Player Info**\n**Name:** %s\n\n**Clear Time**\t**Waves**\t**Matches**\n%s\t%s\t%s\n\n**Match Rewards**\n**Coins:** +%s",
-        stage, playerName, time, waves, matches, coins
-    )
+    local desc = string.format("**Stage:** %s\n\n**Player Info**\n**Name:** %s\n\n**Clear Time**\t**Waves**\t**Matches**\n%s\t%s\t1\n\n**Match Rewards**\n**Coins:** +%s", stage, LocalPlayer.Name, time, waves, coins)
     sendWebhook(title, desc, color)
 end
 
 local function sendPortalWebhook(playerCount)
     if not Settings.WebhookPortal then return end
-    local title = "🌟 Вход в Piñata Rush"
-    local desc = string.format("**Игрок:** %s\n**Действие:** Зашел в портал\n**Игроков в лобби:** %d", LocalPlayer.Name, playerCount)
-    sendWebhook(title, desc, 16776960) -- Желтый цвет
+    sendWebhook("🌟 Piñata Rush", string.format("**Игрок:** %s\n**Действие:** Зашел в портал\n**Игроков в портале:** %d", LocalPlayer.Name, playerCount), 16776960)
 end
 
 -- ============ MAIN UI ============
@@ -235,7 +292,7 @@ local Title = Instance.new("TextLabel")
 Title.Size = UDim2.new(1, -100, 1, 0)
 Title.Position = UDim2.new(0, 20, 0, 0)
 Title.BackgroundTransparency = 1
-Title.Text = "Sorcerer Hub | v7.0"
+Title.Text = "Sorcerer Hub | v7.1"
 Title.TextColor3 = Color3.fromRGB(255, 255, 255)
 Title.TextSize = 16
 Title.Font = Enum.Font.GothamBold
@@ -610,7 +667,7 @@ local equipStatus = createLabel(equipCard, "", UDim2.new(0, 15, 0, 68), UDim2.ne
 
 -- ============ WEBHOOK TAB ============
 local webhookPage = Tabs["Webhook"]
-local whCard = createCard(webhookPage, "Discord Webhook Settings", 180)
+local whCard = createCard(webhookPage, "Discord Webhook Settings", 195)
 local whBox = Instance.new("TextBox")
 whBox.Size = UDim2.new(1, -30, 0, 28)
 whBox.Position = UDim2.new(0, 15, 0, 35)
@@ -635,12 +692,16 @@ createLabel(whCard, "Главный переключатель Webhook", UDim2.n
 local whTestBtn = createBtn(whCard, "Тест", UDim2.new(0, 15, 0, 115), UDim2.new(0, 80, 0, 28))
 whTestBtn.BackgroundColor3 = Color3.fromRGB(200, 150, 50)
 whTestBtn.MouseButton1Click:Connect(function()
-    if not Settings.WebhookEnabled or Settings.WebhookURL == "" then
-        showToast("Webhook", "Включи и вставь URL!", Color3.fromRGB(255, 50, 50))
+    if Settings.WebhookURL == "" then
+        showToast("Webhook", "Сначала вставь URL!", Color3.fromRGB(255, 50, 50))
         return
     end
-    sendWebhook("Тестовое сообщение", "Если ты видишь это, значит вебхук работает отлично! 🎉", 3447003)
-    showToast("Webhook", "Тест отправлен!", Color3.fromRGB(100, 255, 100))
+    if not Settings.WebhookEnabled then
+        showToast("Webhook", "Включи главный тумблер ВКЛ!", Color3.fromRGB(255, 200, 50))
+        return
+    end
+    showToast("Webhook", "Отправляю... Смотри F9", Color3.fromRGB(100, 200, 255))
+    sendWebhook("✅ Тест Webhook", "Если ты видишь это сообщение — всё работает!\n\n**Бот:** Sorcerer TD Hub\n**Версия:** v7.1", 3447003)
 end)
 
 local matchWhBtn = createBtn(whCard, Settings.WebhookMatch and "Match: ВКЛ" or "Match: ВЫКЛ", UDim2.new(0, 110, 0, 115), UDim2.new(0, 120, 0, 28))
@@ -661,9 +722,11 @@ portalWhBtn.MouseButton1Click:Connect(function()
     saveSettings()
 end)
 
+local whInfo = createLabel(whCard, "Если не работает — смотри консоль F9", UDim2.new(0, 15, 0, 155), UDim2.new(1, -30, 0, 16), Color3.fromRGB(150, 150, 190), 10)
+
 -- ============ SETTINGS TAB ============
 local settingsPage = Tabs["Settings"]
-local antiAfkCard = createCard(settingsPage, "Pro Anti-AFK", 70)
+local antiAfkCard = createCard(settingsPage, "Pro Anti-AFK (раз в 10 мин)", 70)
 local antiAfkBtn = createBtn(antiAfkCard, Settings.AntiAFK and "ВКЛ" or "ВЫКЛ", UDim2.new(0, 15, 0, 35), UDim2.new(0, 100, 0, 28))
 antiAfkBtn.BackgroundColor3 = Settings.AntiAFK and Color3.fromRGB(40, 150, 60) or Color3.fromRGB(150, 50, 50)
 antiAfkBtn.MouseButton1Click:Connect(function()
@@ -672,7 +735,7 @@ antiAfkBtn.MouseButton1Click:Connect(function()
     antiAfkBtn.BackgroundColor3 = Settings.AntiAFK and Color3.fromRGB(40, 150, 60) or Color3.fromRGB(150, 50, 50)
     saveSettings()
 end)
-createLabel(antiAfkCard, "Эмуляция клавиш (W/A/S/D) и мыши", UDim2.new(0, 130, 0, 40), UDim2.new(0, 250, 0, 16))
+createLabel(antiAfkCard, "Эмуляция клавиш каждые 10 минут", UDim2.new(0, 130, 0, 40), UDim2.new(0, 250, 0, 16))
 
 local scaleCard = createCard(settingsPage, "Масштаб", 80)
 local scaleLabel = createLabel(scaleCard, tostring(math.floor(Settings.Scale * 100)) .. "%", UDim2.new(1, -70, 0, 35), UDim2.new(0, 50, 0, 20), Color3.fromRGB(200, 200, 255), 14)
@@ -760,7 +823,6 @@ local function enterPortal(portal)
         task.wait(0.3)
         
         if isInPortalWait() then 
-            -- Отправляем вебхук с количеством игроков
             local pg = LocalPlayer:FindFirstChild("PlayerGui")
             local ptGui = pg:FindFirstChild("PinataTeleport")
             local pcLbl = ptGui:FindFirstChild("PlayerCount", true)
@@ -777,27 +839,25 @@ local function enterPortal(portal)
     return false
 end
 
--- ============ PRO ANTI-AFK ============
+-- ============ PRO ANTI-AFK (каждые 10 минут = 600 сек) ============
 task.spawn(function()
     local afkKeys = {Enum.KeyCode.W, Enum.KeyCode.A, Enum.KeyCode.S, Enum.KeyCode.D, Enum.KeyCode.Space}
-    while task.wait(25) do -- Каждые 25 секунд
+    while task.wait(600) do -- 600 секунд = 10 минут
         if Settings.AntiAFK then
             pcall(function()
-                -- 1. Легкий поворот камеры (обманывает проверку мыши)
                 VirtualUser:CaptureController()
                 VirtualUser:ClickButton2(Vector2.new())
-                
-                -- 2. Эмуляция нажатия клавиши (обманывает проверку клавиатуры)
                 local randomKey = afkKeys[math.random(#afkKeys)]
                 VirtualInputManager:SendKeyEvent(true, randomKey, false, game)
                 task.wait(0.1)
                 VirtualInputManager:SendKeyEvent(false, randomKey, false, game)
+                print("[Anti-AFK] Активирован в " .. os.date("%H:%M:%S"))
             end)
         end
     end
 end)
 
--- ============ MATCH END & AUTO PLAY (С ВЕБХУКОМ) ============
+-- ============ MATCH END & AUTO PLAY ============
 local MatchEnded = false
 local function forceClick(btn)
     if not btn then return end
@@ -831,14 +891,12 @@ local function handleMatchEnd()
 
         task.wait(1.5)
 
-        -- Парсим Победу или Поражение для вебхука
         local isVictory = false
         for _, v in ipairs(endScreen:GetDescendants()) do
             if v:IsA("TextLabel") and string.find(string.lower(v.Text), "victory") then isVictory = true break end
         end
         task.spawn(function() sendMatchWebhook(isVictory, endScreen) end)
 
-        -- Auto Play Logic
         if Settings.AutoPlayState and not Settings.AutoLeaveState then
             local replayBtn = endScreen:FindFirstChild("Replay", true)
             if replayBtn then
@@ -853,7 +911,6 @@ local function handleMatchEnd()
             end
         end
 
-        -- Auto Leave Logic
         if Settings.AutoLeaveState then
             local exitBtn = endScreen:FindFirstChild("Exit", true)
             if exitBtn then
