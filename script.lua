@@ -1,7 +1,6 @@
 -- ============================================================
--- Sorcerer TD | Premium Hub v6.4 (Direct Run Fix)
+-- Sorcerer TD | Premium Hub v6.4 (Text Case Fix)
 -- ============================================================
--- [FIX] Убрана загрузка с GitHub (вызывала ошибку nil value на 1 строке)
 -- [FIX] Исправлено распознавание текста "Open" (регистр букв)
 -- [FIX] Эмуляция удержания кнопки (InputHoldBegin/End)
 -- ============================================================
@@ -15,6 +14,13 @@ local HttpService = game:GetService("HttpService")
 local TweenService = game:GetService("TweenService")
 local VirtualUser = game:GetService("VirtualUser")
 local LocalPlayer = Players.LocalPlayer
+
+local SCRIPT_URL = "https://raw.githubusercontent.com/gogokill1999-blip/sorcerer-td/refs/heads/main/script.lua"
+pcall(function()
+    if queue_on_teleport then
+        queue_on_teleport(string.format('loadstring(game:HttpGet("%s"))()', SCRIPT_URL))
+    end
+end)
 
 -- ============ REMOTE LOOKUP ============
 local function getRemote(...)
@@ -640,6 +646,7 @@ local function isInLobby()
     return (Workspace:FindFirstChild("DisasterEntry") or Workspace:FindFirstChild("PinataTeleporters") or Workspace:FindFirstChild("CullingEntry")) ~= nil
 end
 
+-- ============ ФУНКЦИЯ ВХОДА (HOLD E) ============
 local function enterPortal(portal)
     local targetPart = portal:FindFirstChildWhichIsA("BasePart")
     local prompt = portal:FindFirstChildWhichIsA("ProximityPrompt", true)
@@ -739,12 +746,14 @@ local pinataLastState = ""
 local pinataRushStartTime = nil
 local portalSearchStartTime = nil
 
+-- ИСПРАВЛЕННЫЙ ПОИСК ГУИ (С проверкой на оба пути)
 local function getPinataTimerGui()
     local info = Workspace:FindFirstChild("PinataInfo")
     if not info then return nil end
     local rushInfo = info:FindFirstChild("PinataRushInfo")
     if not rushInfo then return nil end
     
+    -- Основной путь
     local timer = rushInfo:FindFirstChild("Timer")
     if timer then
         local bbGui = timer:FindFirstChild("BillboardGui")
@@ -753,6 +762,7 @@ local function getPinataTimerGui()
         end
     end
     
+    -- Запасной путь (если игра переименует)
     local bb = rushInfo:FindFirstChild("Billboard")
     if bb then
         local bbGui = bb:FindFirstChild("BillboardGui")
@@ -763,11 +773,12 @@ local function getPinataTimerGui()
     return nil
 end
 
+-- ИСПРАВЛЕННАЯ ПРОВЕРКА (Приводим к нижнему регистру)
 local function isPinataActive()
     local timerLabel = getPinataTimerGui()
     if not timerLabel then return false end 
     
-    local text = string.lower(timerLabel.Text)
+    local text = string.lower(timerLabel.Text) -- Всё в нижний регистр
     
     if string.find(text, "next") or string.find(text, "in:") then return false end
     if string.find(text, "open") then return true end
