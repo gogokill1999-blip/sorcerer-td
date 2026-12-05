@@ -1,0 +1,314 @@
+-- ============================================================
+-- Sorcerer TD | Match Logger v2.2 (Fixed Buttons + Hide)
+-- ============================================================
+local Players = game:GetService("Players")
+local UserInputService = game:GetService("UserInputService")
+local ReplicatedStorage = game:GetService("ReplicatedStorage")
+local LocalPlayer = Players.LocalPlayer
+local GUI_PARENT = LocalPlayer:WaitForChild("PlayerGui")
+
+local old = GUI_PARENT:FindFirstChild("TD_Logger")
+if old then old:Destroy() end
+
+--// ================== 1. GUI ==================
+local ScreenGui = Instance.new("ScreenGui")
+ScreenGui.Name = "TD_Logger"
+ScreenGui.ResetOnSpawn = false
+ScreenGui.IgnoreGuiInset = true
+ScreenGui.DisplayOrder = 999
+ScreenGui.Parent = GUI_PARENT
+
+local MainFrame = Instance.new("Frame")
+MainFrame.Name = "MainFrame"
+MainFrame.Size = UDim2.new(0, 420, 0, 380)
+MainFrame.Position = UDim2.new(0.5, -210, 0.5, -190)
+MainFrame.BackgroundColor3 = Color3.fromRGB(20, 20, 25)
+MainFrame.BorderSizePixel = 0
+MainFrame.Active = true -- ВАЖНО: Чтобы кнопки работали
+MainFrame.Parent = ScreenGui
+Instance.new("UICorner", MainFrame).CornerRadius = UDim.new(0, 10)
+Instance.new("UIStroke", MainFrame).Color = Color3.fromRGB(80, 70, 120)
+
+-- Верхняя панель (для перетаскивания)
+local TopBar = Instance.new("Frame")
+TopBar.Name = "TopBar"
+TopBar.Size = UDim2.new(1, 0, 0, 40)
+TopBar.BackgroundColor3 = Color3.fromRGB(30, 30, 45)
+TopBar.BorderSizePixel = 0
+TopBar.Active = true -- ВАЖНО: Чтобы перетаскивалось
+TopBar.Parent = MainFrame
+Instance.new("UICorner", TopBar).CornerRadius = UDim.new(0, 10)
+
+local TopBarFix = Instance.new("Frame")
+TopBarFix.Size = UDim2.new(1, 0, 0, 10)
+TopBarFix.Position = UDim2.new(0, 0, 1, -10)
+TopBarFix.BackgroundColor3 = Color3.fromRGB(30, 30, 45)
+TopBarFix.BorderSizePixel = 0
+TopBarFix.Parent = TopBar
+
+local Title = Instance.new("TextLabel")
+Title.Size = UDim2.new(1, -100, 1, 0)
+Title.Position = UDim2.new(0, 15, 0, 0)
+Title.BackgroundTransparency = 1
+Title.Text = "Match Logger v2.2"
+Title.TextColor3 = Color3.fromRGB(255, 255, 255)
+Title.TextSize = 14
+Title.Font = Enum.Font.GothamBold
+Title.TextXAlignment = Enum.TextXAlignment.Left
+Title.ZIndex = 2
+Title.Parent = TopBar
+
+-- Кнопка Скрыть
+local HideBtn = Instance.new("TextButton")
+HideBtn.Size = UDim2.new(0, 30, 0, 30)
+HideBtn.Position = UDim2.new(1, -70, 0, 5)
+HideBtn.BackgroundColor3 = Color3.fromRGB(60, 60, 80)
+HideBtn.Text = "—"
+HideBtn.TextColor3 = Color3.fromRGB(255, 255, 255)
+HideBtn.Font = Enum.Font.GothamBold
+HideBtn.TextSize = 16
+HideBtn.ZIndex = 2
+HideBtn.Parent = TopBar
+Instance.new("UICorner", HideBtn).CornerRadius = UDim.new(0, 6)
+
+-- Кнопка Закрыть
+local CloseBtn = Instance.new("TextButton")
+CloseBtn.Size = UDim2.new(0, 30, 0, 30)
+CloseBtn.Position = UDim2.new(1, -35, 0, 5)
+CloseBtn.BackgroundColor3 = Color3.fromRGB(200, 50, 50)
+CloseBtn.BackgroundTransparency = 0.2
+CloseBtn.Text = "X"
+CloseBtn.TextColor3 = Color3.fromRGB(255, 255, 255)
+CloseBtn.Font = Enum.Font.GothamBold
+CloseBtn.ZIndex = 2
+CloseBtn.Parent = TopBar
+Instance.new("UICorner", CloseBtn).CornerRadius = UDim.new(0, 6)
+
+--// ================== 2. ЭЛЕМЕНТЫ УПРАВЛЕНИЯ ==================
+local function createControlBtn(text, pos, size, color)
+    local btn = Instance.new("TextButton")
+    btn.Size = size
+    btn.Position = pos
+    btn.BackgroundColor3 = color or Color3.fromRGB(60, 60, 80)
+    btn.Text = text
+    btn.TextColor3 = Color3.fromRGB(255, 255, 255)
+    btn.Font = Enum.Font.GothamBold
+    btn.TextSize = 11
+    btn.ZIndex = 2
+    btn.Parent = MainFrame
+    Instance.new("UICorner", btn).CornerRadius = UDim.new(0, 6)
+    return btn
+end
+
+local StartBtn = createControlBtn("START LOGGING", UDim2.new(0, 15, 0, 50), UDim2.new(0, 110, 0, 30), Color3.fromRGB(40, 150, 60))
+local ClearBtn = createControlBtn("Clear", UDim2.new(0, 135, 0, 50), UDim2.new(0, 60, 0, 30))
+local CopyBtn = createControlBtn("Copy", UDim2.new(0, 205, 0, 50), UDim2.new(0, 60, 0, 30))
+
+local hideSpam = false
+local SpamToggleBtn = createControlBtn("Spam: OFF", UDim2.new(0, 275, 0, 50), UDim2.new(0, 80, 0, 30), Color3.fromRGB(80, 40, 40))
+
+SpamToggleBtn.MouseButton1Click:Connect(function()
+    hideSpam = not hideSpam
+    if hideSpam then
+        SpamToggleBtn.Text = "Spam: ON"
+        SpamToggleBtn.BackgroundColor3 = Color3.fromRGB(40, 150, 60)
+    else
+        SpamToggleBtn.Text = "Spam: OFF"
+        SpamToggleBtn.BackgroundColor3 = Color3.fromRGB(80, 40, 40)
+    end
+end)
+
+-- Поле фильтра
+local FilterBox = Instance.new("TextBox")
+FilterBox.Size = UDim2.new(1, -30, 0, 25)
+FilterBox.Position = UDim2.new(0, 15, 0, 90)
+FilterBox.BackgroundColor3 = Color3.fromRGB(40, 40, 55)
+FilterBox.PlaceholderText = "Фильтр по названию (например: Tower, Upgrade)..."
+FilterBox.Text = ""
+FilterBox.TextColor3 = Color3.fromRGB(255, 255, 255)
+FilterBox.Font = Enum.Font.Gotham
+FilterBox.TextSize = 12
+FilterBox.ZIndex = 2
+FilterBox.Parent = MainFrame
+Instance.new("UICorner", FilterBox).CornerRadius = UDim.new(0, 6)
+
+--// ================== 3. ОКНО ЛОГОВ ==================
+local LogScroll = Instance.new("ScrollingFrame")
+LogScroll.Size = UDim2.new(1, -30, 1, -155)
+LogScroll.Position = UDim2.new(0, 15, 0, 130)
+LogScroll.BackgroundColor3 = Color3.fromRGB(15, 15, 20)
+LogScroll.BorderSizePixel = 0
+LogScroll.ScrollBarThickness = 4
+LogScroll.AutomaticCanvasSize = Enum.AutomaticSize.Y -- ФИКС: Авто-размер логов
+LogScroll.CanvasSize = UDim2.new(0, 0, 0, 0)          -- ФИКС: Чтобы скролл не ломался
+LogScroll.ZIndex = 2
+LogScroll.Parent = MainFrame
+Instance.new("UICorner", LogScroll).CornerRadius = UDim.new(0, 6)
+
+local UIList = Instance.new("UIListLayout")
+UIList.SortOrder = Enum.SortOrder.LayoutOrder
+UIList.Padding = UDim.new(0, 4)
+UIList.Parent = LogScroll
+
+--// ================== 4. ПЕРЕТАСКИВАНИЕ ==================
+local function makeDraggable(frame, dragFrame)
+    local dragging, dragInput, dragStart, startPos
+    dragFrame.InputBegan:Connect(function(input)
+        if input.UserInputType == Enum.UserInputType.MouseButton1 or input.UserInputType == Enum.UserInputType.Touch then
+            dragging = true; dragStart = input.Position; startPos = frame.Position
+            input.Changed:Connect(function()
+                if input.UserInputState == Enum.UserInputState.End then dragging = false end
+            end)
+        end
+    end)
+    dragFrame.InputChanged:Connect(function(input)
+        if input.UserInputType == Enum.UserInputType.MouseMovement or input.UserInputType == Enum.UserInputType.Touch then dragInput = input end
+    end)
+    UserInputService.InputChanged:Connect(function(input)
+        if input == dragInput and dragging then
+            local delta = input.Position - dragStart
+            frame.Position = UDim2.new(startPos.X.Scale, startPos.X.Offset + delta.X, startPos.Y.Scale, startPos.Y.Offset + delta.Y)
+        end
+    end)
+end
+makeDraggable(MainFrame, TopBar)
+
+--// ================== 5. ЛОГИКА ЛОГГЕРА ==================
+local isLogging = false
+local LOG_DATA = {}
+local lastCall = {}
+
+local function fmt(v, depth)
+    depth = depth or 0
+    if depth > 3 then return "..." end
+    local t = type(v)
+    if t == "string" then return ('"%s"'):format(v) end
+    if t == "number" or t == "boolean" or t == "nil" then return tostring(v) end
+    if t == "table" then
+        local parts, n = {}, 0
+        for k, val in pairs(v) do
+            n = n + 1
+            if n > 10 then parts[#parts+1] = "..."; break end
+            if type(k) == "number" then parts[#parts+1] = fmt(val, depth+1)
+            else parts[#parts+1] = k .. "=" .. fmt(val, depth+1) end
+        end
+        return "{" .. table.concat(parts, ", ") .. "}"
+    end
+    return tostring(v)
+end
+
+local function addLog(text)
+    local filter = FilterBox.Text:lower()
+    if filter ~= "" and not string.find(text:lower(), filter) then return end
+
+    table.insert(LOG_DATA, text)
+    
+    local lbl = Instance.new("TextLabel")
+    lbl.Size = UDim2.new(1, -10, 0, 20)
+    lbl.BackgroundTransparency = 1
+    lbl.Text = text
+    lbl.TextColor3 = Color3.fromRGB(200, 200, 200)
+    lbl.Font = Enum.Font.Code
+    lbl.TextSize = 11
+    lbl.TextXAlignment = Enum.TextXAlignment.Left
+    lbl.TextWrapped = true
+    lbl.Parent = LogScroll
+    
+    LogScroll.CanvasPosition = Vector2.new(0, LogScroll.AbsoluteCanvasSize.Y)
+end
+
+local remotes = {}
+for _, obj in ipairs(ReplicatedStorage:GetDescendants()) do
+    if obj:IsA("RemoteEvent") or obj:IsA("RemoteFunction") then remotes[obj] = true end
+end
+ReplicatedStorage.DescendantAdded:Connect(function(o)
+    if o:IsA("RemoteEvent") or o:IsA("RemoteFunction") then remotes[o] = true end
+end)
+
+local mt = getrawmetatable(game)
+local oldNamecall = mt.__namecall
+setreadonly(mt, false)
+mt.__namecall = newcclosure(function(self, ...)
+    local method = getnamecallmethod()
+    if isLogging and remotes[self] then
+        local args = {...}
+        local name = self.Name
+        
+        local isSpam = string.find(name, "Update") or string.find(name, "Timer") or string.find(name, "Coin")
+        if hideSpam and isSpam then
+            return oldNamecall(self, ...)
+        end
+
+        local key = name .. fmt(args)
+        if not lastCall[key] or tick() - lastCall[key] > 1.0 then
+            lastCall[key] = tick()
+            
+            local txt = ("[%s] %s(%s)"):format(method, name, fmt(args))
+            addLog(txt)
+        end
+    end
+    return oldNamecall(self, ...)
+end)
+setreadonly(mt, true)
+
+--// ================== 6. КНОПКИ ==================
+StartBtn.MouseButton1Click:Connect(function()
+    isLogging = not isLogging
+    if isLogging then
+        StartBtn.Text = "STOP LOGGING"
+        StartBtn.BackgroundColor3 = Color3.fromRGB(200, 50, 50)
+        addLog("[SYSTEM] Логирование запущено.")
+    else
+        StartBtn.Text = "START LOGGING"
+        StartBtn.BackgroundColor3 = Color3.fromRGB(40, 150, 60)
+        addLog("[SYSTEM] Логирование остановлено.")
+    end
+end)
+
+ClearBtn.MouseButton1Click:Connect(function()
+    for _, child in ipairs(LogScroll:GetChildren()) do
+        if child:IsA("TextLabel") then child:Destroy() end
+    end
+    LOG_DATA = {}
+end)
+
+CopyBtn.MouseButton1Click:Connect(function()
+    local text = table.concat(LOG_DATA, "\n")
+    pcall(function() setclipboard(text) end)
+    CopyBtn.Text = "Copied!"
+    task.wait(1)
+    CopyBtn.Text = "Copy"
+end)
+
+--// ================== 7. СКРЫТЬ / ЗАКРЫТЬ ==================
+HideBtn.MouseButton1Click:Connect(function()
+    MainFrame.Visible = false
+    
+    -- Создаем кнопку возврата
+    local reopen = Instance.new("TextButton")
+    reopen.Size = UDim2.new(0, 50, 0, 50)
+    reopen.Position = UDim2.new(0, 20, 0.5, -25)
+    reopen.BackgroundColor3 = Color3.fromRGB(30, 30, 45)
+    reopen.Text = "LOG"
+    reopen.TextColor3 = Color3.fromRGB(255, 255, 255)
+    reopen.Font = Enum.Font.GothamBold
+    reopen.TextSize = 12
+    reopen.Parent = ScreenGui
+    Instance.new("UICorner", reopen).CornerRadius = UDim.new(1, 0)
+    Instance.new("UIStroke", reopen).Color = Color3.fromRGB(100, 70, 200)
+    
+    makeDraggable(reopen, reopen)
+    
+    local startClickPos
+    reopen.MouseButton1Down:Connect(function() startClickPos = UserInputService:GetMouseLocation() end)
+    reopen.MouseButton1Click:Connect(function()
+        if (startClickPos - UserInputService:GetMouseLocation()).Magnitude < 10 then
+            MainFrame.Visible = true
+            reopen:Destroy()
+        end
+    end)
+end)
+
+CloseBtn.MouseButton1Click:Connect(function()
+    ScreenGui:Destroy()
+end)
