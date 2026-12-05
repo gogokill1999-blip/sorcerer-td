@@ -1,11 +1,13 @@
 -- ============================================================
--- Sorcerer TD | Premium Hub v8.1 (Webhook Fix + Parse Delay)
+-- Sorcerer TD | Premium Hub v8.2
 -- ============================================================
--- [FIX] Вебхук больше не спамит (добавлен кулдаун 15 сек)
--- [FIX] Парсинг экрана EndScreen теперь ждет прогрузки данных
--- [FIX] Правильное чтение Stage, Time, Waves, Coins
--- [FIX] Добавлен повторный поиск сервера (если телепорт не сработал за 10 сек)
+-- [FIX] Вебхук больше не спамит (кулдаун 15 сек)
+-- [FIX] Парсинг EndScreen ждёт прогрузки данных
+-- [FIX] Правильное чтение Stage / Time / Waves / Coins
+-- [FIX] Повторный поиск сервера (если телепорт не сработал за 10 сек)
 -- [FIX] enterPortal: 1 попытка входа, потом главный цикл ищет портал заново
+-- [NEW] Авто-выход из АФК-зоны (ScreenGui.Frame.Exit / Frame2.Exit) в Farm-табе
+-- [NEW] UI адаптируется под любой экран (UIScale + auto-fit + clamp)
 -- ============================================================
 
 local Players = game:GetService("Players")
@@ -86,10 +88,11 @@ local DefaultSettings = {
     RollUUID = "", RollTarget = "", RollDelay = 0.5,
     Scale = 1, PosX = 0.5, PosXOffset = -240, PosY = 0.5, PosYOffset = -160,
     AutoLeaveState = false, AutoPlayState = false,
-    AntiAFK = true, AutoClaim = false, 
+    AntiAFK = true, AutoClaim = false,
     WebhookEnabled = false, WebhookURL = "",
     WebhookMatch = true, WebhookPortal = true,
-    AutoUpgrade = false
+    AutoUpgrade = false,
+    AutoExitAFK = false,  -- [NEW]
 }
 local Settings = {}
 for k, v in pairs(DefaultSettings) do Settings[k] = v end
@@ -173,7 +176,7 @@ local function buildPayload(title, desc, color)
     pcall(function() timestamp = os.date("!%Y-%m-%dT%H:%M:%SZ") end)
     return HttpService:JSONEncode({
         username = "Sorcerer TD | Hub",
-        embeds = {{ title = title, description = desc, color = color or 3447003, footer = { text = "v8.1 | " .. os.date("%H:%M:%S") }, timestamp = timestamp }}
+        embeds = {{ title = title, description = desc, color = color or 3447003, footer = { text = "v8.2 | " .. os.date("%H:%M:%S") }, timestamp = timestamp }}
     })
 end
 
@@ -228,7 +231,7 @@ local function sendMatchWebhook(isVictory, endScreen)
     if not Settings.WebhookMatch then return end
     if tick() - lastWebhookSent < 15 then return end
     lastWebhookSent = tick()
-    task.wait(2.5) 
+    task.wait(2.5)
     local matchData = parseEndScreen(endScreen)
     local title = isVictory and "🏆 Sorcerer Tower Defense | Victory" or "💀 Sorcerer Tower Defense | Defeat"
     local color = isVictory and 65280 or 16711680
@@ -270,11 +273,8 @@ local function getFullServerJobId(minPlayers)
     return bestJobId, bestCount
 end
 
--- ОБНОВЛЕННАЯ ФУНКЦИЯ С ПОВТОРОМ
 local function teleportToFullServer(minPlayers, retryCount)
     retryCount = retryCount or 0
-    
-    -- Если 3 раза не удалось, кидаем на рандом
     if retryCount >= 3 then
         showToast("Сервер", "3 попытки не удались. Кидаю на рандом.", Color3.fromRGB(255, 100, 100))
         task.wait(1)
@@ -289,17 +289,13 @@ local function teleportToFullServer(minPlayers, retryCount)
             showToast("Сервер", "Найден с " .. count .. " игроками! Захожу...", Color3.fromRGB(100, 255, 100))
             task.wait(1)
             pcall(function() TeleportService:TeleportToPlaceInstance(game.PlaceId, jobId, LocalPlayer) end)
-            
-            -- Ждем 10 секунд и проверяем, перекинуло ли нас
             task.spawn(function()
                 task.wait(10)
-                -- Если мы все еще в игре, значит телепорт не сработал
                 if LocalPlayer.Parent and Workspace:FindFirstChild(LocalPlayer.Name) then
                     showToast("Сервер", "Телепорт не сработал. Повтор...", Color3.fromRGB(255, 150, 50))
                     teleportToFullServer(minPlayers, retryCount + 1)
                 end
             end)
-            
         else
             showToast("Сервер", "Не найден, кидаю на рандомный.", Color3.fromRGB(255, 100, 100))
             task.wait(1)
@@ -310,7 +306,7 @@ end
 
 -- ============ MAIN UI ============
 local MainFrame = Instance.new("Frame")
-MainFrame.Size = UDim2.new(0, 540 * Settings.Scale, 0, 440 * Settings.Scale)
+MainFrame.Size = UDim2.new(0, 540, 0, 440)   -- [FIX] фикс. размер; масштаб даёт UIScale
 MainFrame.Position = UDim2.new(Settings.PosX, Settings.PosXOffset, Settings.PosY, Settings.PosYOffset)
 MainFrame.BackgroundColor3 = Color3.fromRGB(20, 20, 28)
 MainFrame.BackgroundTransparency = 0.05
@@ -319,6 +315,58 @@ MainFrame.Active = true
 MainFrame.Parent = ScreenGui
 Instance.new("UICorner", MainFrame).CornerRadius = UDim.new(0, 10)
 Instance.new("UIStroke", MainFrame).Color = Color3.fromRGB(80, 70, 120)
+
+-- [NEW] Адаптивный масштаб
+local UIScale = Instance.new("UIScale")
+UIScale.Parent = MainFrame
+
+local function getResponsiveScale()
+    local cam = workspace.CurrentCamera
+    if not cam then return Settings.Scale or 1 end
+    local vp = cam.ViewportSize
+    if vp.X < 10 or vp.Y < 10 then return Settings.Scale or 1 end
+    local fitW = (vp.X - 20) / 540
+    local fitH = (vp.Y - 20) / 440
+    return math.max(0.4, math.min(Settings.Scale or 1, fitW, fitH))
+end
+
+local function clampMainFrame()
+    local cam = workspace.CurrentCamera
+    if not cam then return end
+    local vp = cam.ViewportSize
+    local abs = MainFrame.AbsolutePosition
+    local sz = MainFrame.AbsoluteSize
+    local nx, ny = abs.X, abs.Y
+    if nx < 0 then nx = 0 elseif nx + sz.X > vp.X then nx = vp.X - sz.X end
+    if ny < 0 then ny = 0 elseif ny + sz.Y > vp.Y then ny = vp.Y - sz.Y end
+    if nx ~= abs.X or ny ~= abs.Y then
+        local pos = MainFrame.Position
+        MainFrame.Position = UDim2.new(pos.X.Scale, pos.X.Offset + (nx - abs.X), pos.Y.Scale, pos.Y.Offset + (ny - abs.Y))
+        Settings.PosX = MainFrame.Position.X.Scale
+        Settings.PosXOffset = MainFrame.Position.X.Offset
+        Settings.PosY = MainFrame.Position.Y.Scale
+        Settings.PosYOffset = MainFrame.Position.Y.Offset
+        saveSettings()
+    end
+end
+
+local function updateResponsive()
+    if not UIScale then return end
+    UIScale.Scale = getResponsiveScale()
+    task.defer(clampMainFrame)
+end
+
+task.defer(updateResponsive)
+task.spawn(function()
+    while true do
+        local cam = workspace.CurrentCamera
+        if cam then
+            cam:GetPropertyChangedSignal("ViewportSize"):Connect(updateResponsive)
+            break
+        end
+        task.wait(0.5)
+    end
+end)
 
 local TopBar = Instance.new("Frame")
 TopBar.Size = UDim2.new(1, 0, 0, 45)
@@ -331,7 +379,7 @@ local Title = Instance.new("TextLabel")
 Title.Size = UDim2.new(1, -100, 1, 0)
 Title.Position = UDim2.new(0, 20, 0, 0)
 Title.BackgroundTransparency = 1
-Title.Text = "Sorcerer Hub | v8.1"
+Title.Text = "Sorcerer Hub | v8.2"
 Title.TextColor3 = Color3.fromRGB(255, 255, 255)
 Title.TextSize = 16
 Title.Font = Enum.Font.GothamBold
@@ -648,6 +696,75 @@ autoRejoinBtn.MouseButton1Click:Connect(function()
 end)
 local minPlayersBox = createInputWithSelector(pinataCard, tostring(Settings.PinataMinPlayers), UDim2.new(0, 305, 0, 70), 70, "15", function() return {"5","10","15","20","25","30","40"} end, "Минимум игроков", function(val) Settings.PinataMinPlayers = tonumber(val) or 15; saveSettings() end)
 
+-- ============ [NEW] AUTO EXIT AFK ============
+local function clickExitButton(btn)
+    if not btn then return false end
+    pcall(function() btn:Click() end)
+    if firesignal then
+        pcall(firesignal, btn.MouseButton1Click)
+        pcall(firesignal, btn.Activated)
+    end
+    if getconnections then
+        local ok, conns = pcall(getconnections, btn.MouseButton1Click)
+        if ok and conns then
+            for _, c in ipairs(conns) do pcall(c.Fire) end
+        end
+    end
+    return true
+end
+
+local function exitAFKZone()
+    local pg = LocalPlayer:FindFirstChild("PlayerGui")
+    if not pg then return false end
+    local sg = pg:FindFirstChild("ScreenGui")
+    if not sg then return false end
+    local did = false
+    -- Сначала закрываем премиум-попап (Frame2), потом основной экран (Frame)
+    local f2 = sg:FindFirstChild("Frame2")
+    if f2 and f2.Visible then
+        local b = f2:FindFirstChild("Exit")
+        if b then
+            clickExitButton(b)
+            did = true
+            task.wait(0.35)
+        end
+    end
+    local f1 = sg:FindFirstChild("Frame")
+    if f1 and f1.Visible then
+        local b = f1:FindFirstChild("Exit")
+        if b then
+            clickExitButton(b)
+            did = true
+        end
+    end
+    return did
+end
+_G.exitAFKZone = exitAFKZone
+
+local afkExitCard = createCard(farmPage, "Авто-Выход из АФК-зоны", 105)
+local autoExitAFKState = Settings.AutoExitAFK
+local autoExitBtn = createBtn(afkExitCard, autoExitAFKState and "ВКЛ" or "ВЫКЛ", UDim2.new(0, 15, 0, 35), UDim2.new(0, 100, 0, 28))
+autoExitBtn.BackgroundColor3 = autoExitAFKState and Color3.fromRGB(40, 150, 60) or Color3.fromRGB(150, 50, 50)
+local afkExitStatus = createLabel(afkExitCard, autoExitAFKState and "Авто-выход ВКЛ" or "Авто-выход ВЫКЛ", UDim2.new(0, 15, 0, 70), UDim2.new(1, -30, 0, 20), Color3.fromRGB(180, 220, 255), 11)
+
+autoExitBtn.MouseButton1Click:Connect(function()
+    autoExitAFKState = not autoExitAFKState
+    Settings.AutoExitAFK = autoExitAFKState
+    autoExitBtn.Text = autoExitAFKState and "ВКЛ" or "ВЫКЛ"
+    autoExitBtn.BackgroundColor3 = autoExitAFKState and Color3.fromRGB(40, 150, 60) or Color3.fromRGB(150, 50, 50)
+    if afkExitStatus then afkExitStatus.Text = autoExitAFKState and "Авто-выход ВКЛ" or "Авто-выход ВЫКЛ" end
+    saveSettings()
+    showToast("АФК", autoExitAFKState and "Авто-выход включен" or "Авто-выход выключен", autoExitAFKState and Color3.fromRGB(40, 255, 60) or Color3.fromRGB(255, 50, 50))
+end)
+
+local exitNowBtn = createBtn(afkExitCard, "Выйти сейчас", UDim2.new(0, 125, 0, 35), UDim2.new(0, 120, 0, 28))
+exitNowBtn.BackgroundColor3 = Color3.fromRGB(200, 150, 50)
+exitNowBtn.MouseButton1Click:Connect(function()
+    local ok = exitAFKZone()
+    showToast("АФК", ok and "Вышел из АФК" or "Не в АФК-зоне", ok and Color3.fromRGB(100, 255, 100) or Color3.fromRGB(255, 150, 50))
+end)
+
+-- ============ FARM TAB: CLAIM CARD (как было) ============
 local claimCard = createCard(farmPage, "Авто-Сбор наград (каждые 5 минут)", 95)
 local autoClaimState = Settings.AutoClaim
 local autoClaimBtn = createBtn(claimCard, autoClaimState and "ВКЛ" or "ВЫКЛ", UDim2.new(0, 15, 0, 35), UDim2.new(0, 100, 0, 28))
@@ -708,10 +825,10 @@ local shopStatus = createLabel(traitShopCard, "", UDim2.new(0, 15, 0, 68), UDim2
 -- ============ ROLL TAB ============
 local rollPage = Tabs["Roll"]
 local rollCard = createCard(rollPage, "Auto-Roll Trait", 240)
-local uuidBox = createInputWithSelector(rollCard, Settings.RollUUID, UDim2.new(0, 15, 0, 48), 330, "UUID", function() 
-    local list = {} 
-    if CachedData and CachedData.Towers then for uuid, t in pairs(CachedData.Towers) do if t.Name ~= "BasicSorcerer" then table.insert(list, t.Name.." | "..uuid) end end end 
-    return list 
+local uuidBox = createInputWithSelector(rollCard, Settings.RollUUID, UDim2.new(0, 15, 0, 48), 330, "UUID", function()
+    local list = {}
+    if CachedData and CachedData.Towers then for uuid, t in pairs(CachedData.Towers) do if t.Name ~= "BasicSorcerer" then table.insert(list, t.Name.." | "..uuid) end end end
+    return list
 end, "UUID", function(val)
     local uuidOnly = val:match("|%s*([%w%-]+)$") or val
     uuidBox.Text = uuidOnly
@@ -773,7 +890,7 @@ whTestBtn.MouseButton1Click:Connect(function()
         return
     end
     showToast("Webhook", "Отправляю... Смотри F9", Color3.fromRGB(100, 200, 255))
-    sendWebhook("✅ Тест Webhook", "Если ты видишь это сообщение — всё работает!\n\n**Бот:** Sorcerer TD Hub\n**Версия:** v8.1", 3447003)
+    sendWebhook("✅ Тест Webhook", "Если ты видишь это сообщение — всё работает!\n\n**Бот:** Sorcerer TD Hub\n**Версия:** v8.2", 3447003)
 end)
 
 local matchWhBtn = createBtn(whCard, Settings.WebhookMatch and "Match: ВКЛ" or "Match: ВЫКЛ", UDim2.new(0, 110, 0, 115), UDim2.new(0, 120, 0, 28))
@@ -815,7 +932,7 @@ local minusBtn = createBtn(scaleCard, "-", UDim2.new(0, 15, 0, 35), UDim2.new(0,
 local plusBtn = createBtn(scaleCard, "+", UDim2.new(0, 60, 0, 35), UDim2.new(0, 35, 0, 28))
 local function updateScale()
     scaleLabel.Text = tostring(math.floor(Settings.Scale * 100)) .. "%"
-    MainFrame.Size = UDim2.new(0, 540 * Settings.Scale, 0, 440 * Settings.Scale)
+    updateResponsive()  -- [FIX] теперь через UIScale + авто-подгон
     saveSettings()
 end
 minusBtn.MouseButton1Click:Connect(function() if Settings.Scale > 0.6 then Settings.Scale = Settings.Scale - 0.1; updateScale() end end)
@@ -873,7 +990,6 @@ local function isInPortalWait()
     return false
 end
 
--- ИЗМЕНЕНО: 1 попытка входа вместо 3
 local function enterPortal(portal)
     local targetPart = portal:FindFirstChildWhichIsA("BasePart")
     local prompt = portal:FindFirstChildWhichIsA("ProximityPrompt", true)
@@ -884,7 +1000,6 @@ local function enterPortal(portal)
     teleportTo(targetPart.Position)
     task.wait(0.4)
 
-    -- Одна попытка нажать E
     pcall(function()
         prompt:InputHoldBegin()
         task.wait(prompt.HoldDuration or 1.5)
@@ -893,7 +1008,6 @@ local function enterPortal(portal)
     if fireproximityprompt then pcall(fireproximityprompt, prompt) end
     task.wait(0.3)
 
-    -- Проверяем, зашли ли
     if isInPortalWait() then
         local pg = LocalPlayer:FindFirstChild("PlayerGui")
         local ptGui = pg:FindFirstChild("PinataTeleport")
@@ -949,7 +1063,7 @@ placeBtn.MouseButton1Click:Connect(function()
             battleStatus.Text = "Ошибка: Нет одетых башен!"
             return
         end
-        
+
         local bestTower = eq[1]
         local TOWER_PRIORITY = {"Sukuna", "Gojo", "RedScarfSorcererAwk", "SorcererAgent"}
         for _, p in ipairs(TOWER_PRIORITY) do
@@ -957,20 +1071,20 @@ placeBtn.MouseButton1Click:Connect(function()
                 if string.find(t.Name, p) then bestTower = t break end
             end
         end
-        
+
         battleStatus.Text = "Установка " .. bestTower.Name .. "..."
         local spots = getPathCFrames()
         if #spots == 0 then
             battleStatus.Text = "Не найден путь на карте!"
             return
         end
-        
+
         local placedCount = 0
         for i, pos in ipairs(spots) do
             if placedCount >= 5 then break end
-            local offset = Vector3.new(5, 0, 5) 
+            local offset = Vector3.new(5, 0, 5)
             local spawnCFrame = CFrame.new(pos + offset)
-            
+
             pcall(function()
                 R.RequestTower:InvokeServer(bestTower.Name, bestTower.UUID)
                 task.wait(0.1)
@@ -979,7 +1093,7 @@ placeBtn.MouseButton1Click:Connect(function()
             placedCount = placedCount + 1
             task.wait(0.2)
         end
-        
+
         battleStatus.Text = ("Установлено %d башен!"):format(placedCount)
         showToast("Battle", "Установлено " .. placedCount .. " башен", Color3.fromRGB(100, 255, 100))
     end)
@@ -1062,7 +1176,7 @@ task.spawn(function()
     end
 end)
 
--- ============ ПЕНЬЯТА И ОСТАЛЬНОЕ ============
+-- ============ ПЕНЬЯТА ============
 local pinataRejoinCooldown = 0
 local pinataLastState = ""
 
@@ -1083,7 +1197,7 @@ local function isPinataActive()
     local tpFolder = Workspace:FindFirstChild("PinataTeleporters")
     if tpFolder and #tpFolder:GetChildren() > 0 then return true end
     local timerLabel = getPinataTimerGui()
-    if not timerLabel then return false end 
+    if not timerLabel then return false end
     local text = string.lower(timerLabel.Text or "")
     if string.find(text, "next") or string.find(text, "in:") then return false end
     if string.find(text, "open") then return true end
@@ -1095,7 +1209,7 @@ local function doPinataRejoin()
     local minP = tonumber(Settings.PinataMinPlayers) or 15
     local pg = LocalPlayer:FindFirstChild("PlayerGui")
     local ptGui = pg and pg:FindFirstChild("PinataTeleport")
-    
+
     if isInPortalWait() then
         local leaveBtn = ptGui:FindFirstChild("Leave", true)
         if leaveBtn then pcall(function() forceClick(leaveBtn) end) else if R.Leave then pcall(function() R.Leave:FireServer() end) end end
@@ -1143,20 +1257,20 @@ task.spawn(function()
     while task.wait(1) do
         pcall(function()
             if not pinataAutoState then
-                if pinataLastState ~= "off" then 
+                if pinataLastState ~= "off" then
                     pinataStatus.Text = "Выключено"
-                    pinataLastState = "off" 
+                    pinataLastState = "off"
                 end
                 return
             end
             local now = tick()
             local minP = tonumber(Settings.PinataMinPlayers) or 15
             local pcount = #Players:GetPlayers()
-            
+
             if not isInLobby() then
-                if pinataLastState ~= "in_match" then 
+                if pinataLastState ~= "in_match" then
                     pinataStatus.Text = "В матче (ожидание лобби)"
-                    pinataLastState = "in_match" 
+                    pinataLastState = "in_match"
                 end
                 return
             end
@@ -1171,17 +1285,17 @@ task.spawn(function()
             end
             local tpFolder = Workspace:FindFirstChild("PinataTeleporters")
             if not tpFolder or #tpFolder:GetChildren() == 0 then
-                if pinataLastState ~= "wait_portals" then 
+                if pinataLastState ~= "wait_portals" then
                     pinataStatus.Text = "Ивент активен, жду порталы..."
-                    pinataLastState = "wait_portals" 
+                    pinataLastState = "wait_portals"
                 end
                 return
             end
             if isInPortalWait() then
-                if tryPortalHop() then 
+                if tryPortalHop() then
                     pinataStatus.Text = "Прыжок в другой портал..."
                     task.wait(2)
-                    return 
+                    return
                 end
                 local pg = LocalPlayer:FindFirstChild("PlayerGui")
                 local ptGui = pg:FindFirstChild("PinataTeleport")
@@ -1240,7 +1354,7 @@ local MatchEnded = false
 local function handleMatchEnd()
     if MatchEnded then return end
     MatchEnded = true
-    
+
     task.spawn(function()
         local endScreen = nil
         for i = 1, 10 do
@@ -1257,7 +1371,7 @@ local function handleMatchEnd()
         for _, v in ipairs(endScreen:GetDescendants()) do
             if v:IsA("TextLabel") and string.find(string.lower(v.Text), "victory") then isVictory = true break end
         end
-        
+
         task.spawn(function() sendMatchWebhook(isVictory, endScreen) end)
 
         if Settings.AutoPlayState and not Settings.AutoLeaveState then
@@ -1323,14 +1437,14 @@ local function claimAll()
     if not CachedData then refreshData() end
     if not CachedData then return 0 end
     local fired = 0
-    if R.ClaimGift then 
+    if R.ClaimGift then
         local pg = CachedData.PlaytimeGifts
         if pg and type(pg.ClaimedGifts) == "table" then
             for i, claimed in ipairs(pg.ClaimedGifts) do
                 if not claimed then pcall(function() R.ClaimGift:InvokeServer(i) end); fired = fired + 1; task.wait(0.05) end
             end
         end
-        for i = 1, 20 do pcall(function() R.ClaimGift:InvokeServer(i) end); task.wait(0.05) end 
+        for i = 1, 20 do pcall(function() R.ClaimGift:InvokeServer(i) end); task.wait(0.05) end
     end
     if R.ClaimDaily then pcall(function() R.ClaimDaily:FireServer() end) end
     if R.ClaimBattlepass and type(CachedData.Battlepass) == "table" then
@@ -1362,6 +1476,32 @@ end)
 task.spawn(function()
     while task.wait(300) do
         if Settings.AutoClaim and isInLobby() then task.spawn(function() refreshData(); claimAll() end) end
+    end
+end)
+
+-- ============ [NEW] AUTO EXIT AFK LOOP ============
+task.spawn(function()
+    while task.wait(1) do
+        pcall(function()
+            if Settings.AutoExitAFK then
+                local pg = LocalPlayer:FindFirstChild("PlayerGui")
+                local sg = pg and pg:FindFirstChild("ScreenGui")
+                if sg then
+                    -- Проверяем, что есть что закрывать
+                    local f1 = sg:FindFirstChild("Frame")
+                    local f2 = sg:FindFirstChild("Frame2")
+                    local hasExit = (f1 and f1.Visible and f1:FindFirstChild("Exit"))
+                                  or (f2 and f2.Visible and f2:FindFirstChild("Exit"))
+                    if hasExit then
+                        local did = exitAFKZone()
+                        if did then
+                            showToast("АФК", "Авто-выход сработал", Color3.fromRGB(100, 255, 100))
+                            task.wait(2)
+                        end
+                    end
+                end
+            end
+        end)
     end
 end)
 
@@ -1433,6 +1573,7 @@ local function makeDraggable(frame, dragFrame)
                         Settings.PosX = frame.Position.X.Scale; Settings.PosXOffset = frame.Position.X.Offset
                         Settings.PosY = frame.Position.Y.Scale; Settings.PosYOffset = frame.Position.Y.Offset
                         saveSettings()
+                        task.defer(clampMainFrame)  -- [NEW] не уезжать за край
                     end
                 end
             end)
