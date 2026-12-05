@@ -1,13 +1,11 @@
 -- ============================================================
--- Sorcerer TD | Premium Hub v8.2
+-- Sorcerer TD | Premium Hub v8.3
 -- ============================================================
--- [FIX] Вебхук больше не спамит (кулдаун 15 сек)
--- [FIX] Парсинг EndScreen ждёт прогрузки данных
--- [FIX] Правильное чтение Stage / Time / Waves / Coins
--- [FIX] Повторный поиск сервера (если телепорт не сработал за 10 сек)
--- [FIX] enterPortal: 1 попытка входа, потом главный цикл ищет портал заново
--- [NEW] Авто-выход из АФК-зоны (ScreenGui.Frame.Exit / Frame2.Exit) в Farm-табе
--- [NEW] UI адаптируется под любой экран (UIScale + auto-fit + clamp)
+-- [NEW v8.3] Авто-подбор монет из Workspace.PiniataLoot (каждые 2 сек)
+-- [NEW v8.2] Авто-выход из АФК-зоны + UI адаптивность под экран
+-- [FIX] Вебхук кулдаун 15 сек
+-- [FIX] Парсинг EndScreen
+-- [FIX] enterPortal: 1 попытка
 -- ============================================================
 
 local Players = game:GetService("Players")
@@ -92,7 +90,8 @@ local DefaultSettings = {
     WebhookEnabled = false, WebhookURL = "",
     WebhookMatch = true, WebhookPortal = true,
     AutoUpgrade = false,
-    AutoExitAFK = false,  -- [NEW]
+    AutoExitAFK = false,
+    AutoCollectLoot = false,  -- [NEW v8.3]
 }
 local Settings = {}
 for k, v in pairs(DefaultSettings) do Settings[k] = v end
@@ -176,7 +175,7 @@ local function buildPayload(title, desc, color)
     pcall(function() timestamp = os.date("!%Y-%m-%dT%H:%M:%SZ") end)
     return HttpService:JSONEncode({
         username = "Sorcerer TD | Hub",
-        embeds = {{ title = title, description = desc, color = color or 3447003, footer = { text = "v8.2 | " .. os.date("%H:%M:%S") }, timestamp = timestamp }}
+        embeds = {{ title = title, description = desc, color = color or 3447003, footer = { text = "v8.3 | " .. os.date("%H:%M:%S") }, timestamp = timestamp }}
     })
 end
 
@@ -306,7 +305,7 @@ end
 
 -- ============ MAIN UI ============
 local MainFrame = Instance.new("Frame")
-MainFrame.Size = UDim2.new(0, 540, 0, 440)   -- [FIX] фикс. размер; масштаб даёт UIScale
+MainFrame.Size = UDim2.new(0, 540, 0, 440)
 MainFrame.Position = UDim2.new(Settings.PosX, Settings.PosXOffset, Settings.PosY, Settings.PosYOffset)
 MainFrame.BackgroundColor3 = Color3.fromRGB(20, 20, 28)
 MainFrame.BackgroundTransparency = 0.05
@@ -316,7 +315,6 @@ MainFrame.Parent = ScreenGui
 Instance.new("UICorner", MainFrame).CornerRadius = UDim.new(0, 10)
 Instance.new("UIStroke", MainFrame).Color = Color3.fromRGB(80, 70, 120)
 
--- [NEW] Адаптивный масштаб
 local UIScale = Instance.new("UIScale")
 UIScale.Parent = MainFrame
 
@@ -379,7 +377,7 @@ local Title = Instance.new("TextLabel")
 Title.Size = UDim2.new(1, -100, 1, 0)
 Title.Position = UDim2.new(0, 20, 0, 0)
 Title.BackgroundTransparency = 1
-Title.Text = "Sorcerer Hub | v8.2"
+Title.Text = "Sorcerer Hub | v8.3"
 Title.TextColor3 = Color3.fromRGB(255, 255, 255)
 Title.TextSize = 16
 Title.Font = Enum.Font.GothamBold
@@ -634,6 +632,38 @@ local function createInputWithSelector(parent, text, pos, width, placeholder, ge
     return box, arrow
 end
 
+-- ============ [NEW v8.3] LOOT HELPERS ============
+local lootStatus = nil
+
+local function getLootFolder()
+    return Workspace:FindFirstChild("PiniataLoot")
+        or Workspace:FindFirstChild("PinataLoot")
+        or Workspace:FindFirstChild("PiñataLoot")
+end
+
+local function collectAllLoot()
+    local folder = getLootFolder()
+    if not folder then return 0 end
+    local char = LocalPlayer.Character
+    if not char or not char:FindFirstChild("HumanoidRootPart") then return 0 end
+    local count = 0
+    for _, obj in ipairs(folder:GetChildren()) do
+        local part = obj:IsA("BasePart") and obj or obj:FindFirstChildWhichIsA("BasePart", true)
+        if part then
+            local ok = pcall(function()
+                char:PivotTo(CFrame.new(part.Position + Vector3.new(0, 3, 0)))
+            end)
+            if ok then
+                count = count + 1
+                task.wait(0.2)
+            end
+        end
+    end
+    return count
+end
+_G.collectAllLoot = collectAllLoot
+
+-- ============ TAB BUTTONS ============
 addTabButton("Battle")
 addTabButton("Farm")
 addTabButton("Map")
@@ -696,7 +726,34 @@ autoRejoinBtn.MouseButton1Click:Connect(function()
 end)
 local minPlayersBox = createInputWithSelector(pinataCard, tostring(Settings.PinataMinPlayers), UDim2.new(0, 305, 0, 70), 70, "15", function() return {"5","10","15","20","25","30","40"} end, "Минимум игроков", function(val) Settings.PinataMinPlayers = tonumber(val) or 15; saveSettings() end)
 
--- ============ [NEW] AUTO EXIT AFK ============
+-- ============ [NEW v8.3] АВТО-ПОДБОР МОНЕТ ============
+local lootCard = createCard(farmPage, "Авто-Подбор Монет (PiniataLoot)", 105)
+local autoLootState = Settings.AutoCollectLoot
+local autoLootBtn = createBtn(lootCard, autoLootState and "ВКЛ" or "ВЫКЛ", UDim2.new(0, 15, 0, 35), UDim2.new(0, 100, 0, 28))
+autoLootBtn.BackgroundColor3 = autoLootState and Color3.fromRGB(40, 150, 60) or Color3.fromRGB(150, 50, 50)
+lootStatus = createLabel(lootCard, autoLootState and "Авто-подбор ВКЛ" or "Авто-подбор ВЫКЛ", UDim2.new(0, 15, 0, 70), UDim2.new(1, -30, 0, 20), Color3.fromRGB(180, 220, 255), 11)
+
+autoLootBtn.MouseButton1Click:Connect(function()
+    autoLootState = not autoLootState
+    Settings.AutoCollectLoot = autoLootState
+    autoLootBtn.Text = autoLootState and "ВКЛ" or "ВЫКЛ"
+    autoLootBtn.BackgroundColor3 = autoLootState and Color3.fromRGB(40, 150, 60) or Color3.fromRGB(150, 50, 50)
+    if lootStatus then lootStatus.Text = autoLootState and "Авто-подбор ВКЛ" or "Авто-подбор ВЫКЛ" end
+    saveSettings()
+    showToast("Монеты", autoLootState and "Авто-подбор включен" or "Авто-подбор выключен", autoLootState and Color3.fromRGB(40, 255, 60) or Color3.fromRGB(255, 50, 50))
+end)
+
+local collectNowBtn = createBtn(lootCard, "Собрать сейчас", UDim2.new(0, 125, 0, 35), UDim2.new(0, 130, 0, 28))
+collectNowBtn.BackgroundColor3 = Color3.fromRGB(200, 150, 50)
+collectNowBtn.MouseButton1Click:Connect(function()
+    task.spawn(function()
+        local n = collectAllLoot()
+        if lootStatus then lootStatus.Text = n > 0 and ("Собрано: " .. n) or "Монет нет" end
+        showToast("Монеты", n > 0 and ("Собрано: " .. n) or "В PiniataLoot пусто", n > 0 and Color3.fromRGB(100, 255, 100) or Color3.fromRGB(255, 150, 50))
+    end)
+end)
+
+-- ============ [NEW v8.2] АВТО-ВЫХОД ИЗ АФК ============
 local function clickExitButton(btn)
     if not btn then return false end
     pcall(function() btn:Click() end)
@@ -719,7 +776,6 @@ local function exitAFKZone()
     local sg = pg:FindFirstChild("ScreenGui")
     if not sg then return false end
     local did = false
-    -- Сначала закрываем премиум-попап (Frame2), потом основной экран (Frame)
     local f2 = sg:FindFirstChild("Frame2")
     if f2 and f2.Visible then
         local b = f2:FindFirstChild("Exit")
@@ -764,7 +820,7 @@ exitNowBtn.MouseButton1Click:Connect(function()
     showToast("АФК", ok and "Вышел из АФК" or "Не в АФК-зоне", ok and Color3.fromRGB(100, 255, 100) or Color3.fromRGB(255, 150, 50))
 end)
 
--- ============ FARM TAB: CLAIM CARD (как было) ============
+-- ============ FARM: CLAIM CARD ============
 local claimCard = createCard(farmPage, "Авто-Сбор наград (каждые 5 минут)", 95)
 local autoClaimState = Settings.AutoClaim
 local autoClaimBtn = createBtn(claimCard, autoClaimState and "ВКЛ" or "ВЫКЛ", UDim2.new(0, 15, 0, 35), UDim2.new(0, 100, 0, 28))
@@ -890,7 +946,7 @@ whTestBtn.MouseButton1Click:Connect(function()
         return
     end
     showToast("Webhook", "Отправляю... Смотри F9", Color3.fromRGB(100, 200, 255))
-    sendWebhook("✅ Тест Webhook", "Если ты видишь это сообщение — всё работает!\n\n**Бот:** Sorcerer TD Hub\n**Версия:** v8.2", 3447003)
+    sendWebhook("✅ Тест Webhook", "Если ты видишь это сообщение — всё работает!\n\n**Бот:** Sorcerer TD Hub\n**Версия:** v8.3", 3447003)
 end)
 
 local matchWhBtn = createBtn(whCard, Settings.WebhookMatch and "Match: ВКЛ" or "Match: ВЫКЛ", UDim2.new(0, 110, 0, 115), UDim2.new(0, 120, 0, 28))
@@ -932,7 +988,7 @@ local minusBtn = createBtn(scaleCard, "-", UDim2.new(0, 15, 0, 35), UDim2.new(0,
 local plusBtn = createBtn(scaleCard, "+", UDim2.new(0, 60, 0, 35), UDim2.new(0, 35, 0, 28))
 local function updateScale()
     scaleLabel.Text = tostring(math.floor(Settings.Scale * 100)) .. "%"
-    updateResponsive()  -- [FIX] теперь через UIScale + авто-подгон
+    updateResponsive()
     saveSettings()
 end
 minusBtn.MouseButton1Click:Connect(function() if Settings.Scale > 0.6 then Settings.Scale = Settings.Scale - 0.1; updateScale() end end)
@@ -1479,7 +1535,24 @@ task.spawn(function()
     end
 end)
 
--- ============ [NEW] AUTO EXIT AFK LOOP ============
+-- ============ [NEW v8.3] AUTO COLLECT LOOT LOOP ============
+task.spawn(function()
+    while task.wait(2) do
+        pcall(function()
+            if Settings.AutoCollectLoot then
+                local folder = getLootFolder()
+                if folder and #folder:GetChildren() > 0 then
+                    local n = collectAllLoot()
+                    if n > 0 and lootStatus then
+                        lootStatus.Text = "Авто-собрано: " .. n
+                    end
+                end
+            end
+        end)
+    end
+end)
+
+-- ============ [NEW v8.2] AUTO EXIT AFK LOOP ============
 task.spawn(function()
     while task.wait(1) do
         pcall(function()
@@ -1487,7 +1560,6 @@ task.spawn(function()
                 local pg = LocalPlayer:FindFirstChild("PlayerGui")
                 local sg = pg and pg:FindFirstChild("ScreenGui")
                 if sg then
-                    -- Проверяем, что есть что закрывать
                     local f1 = sg:FindFirstChild("Frame")
                     local f2 = sg:FindFirstChild("Frame2")
                     local hasExit = (f1 and f1.Visible and f1:FindFirstChild("Exit"))
@@ -1573,7 +1645,7 @@ local function makeDraggable(frame, dragFrame)
                         Settings.PosX = frame.Position.X.Scale; Settings.PosXOffset = frame.Position.X.Offset
                         Settings.PosY = frame.Position.Y.Scale; Settings.PosYOffset = frame.Position.Y.Offset
                         saveSettings()
-                        task.defer(clampMainFrame)  -- [NEW] не уезжать за край
+                        task.defer(clampMainFrame)
                     end
                 end
             end)
