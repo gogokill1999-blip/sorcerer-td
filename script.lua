@@ -4,6 +4,7 @@
 -- [FIX] Вебхук больше не спамит (добавлен кулдаун 15 сек)
 -- [FIX] Парсинг экрана EndScreen теперь ждет прогрузки данных
 -- [FIX] Правильное чтение Stage, Time, Waves, Coins
+-- [FIX] Добавлен повторный поиск сервера (если телепорт не сработал за 10 сек)
 -- ============================================================
 
 local Players = game:GetService("Players")
@@ -163,8 +164,8 @@ local function showToast(title, msg, color)
     end)
 end
 
--- ============ WEBHOOK SYSTEM (FIXED) ============
-local lastWebhookSent = 0 -- Кулдаун против спама
+-- ============ WEBHOOK SYSTEM ============
+local lastWebhookSent = 0
 
 local function buildPayload(title, desc, color)
     local timestamp = "2024-01-01T00:00:00Z"
@@ -192,35 +193,27 @@ local function sendWebhook(title, desc, color)
     end)
 end
 
--- Новый, умный парсер экрана
 local function parseEndScreen(endScreen)
     local data = { stage = "Unknown", time = "0:00", waves = "0", coins = "0" }
     for _, v in ipairs(endScreen:GetDescendants()) do
         if v:IsA("TextLabel") then
             local txt = v.Text
-            -- Ищем Stage
             if string.find(txt, "Stage:") then
                 local s = string.match(txt, "Stage:%s*(.+)")
                 if s and s ~= "" then data.stage = s end
             elseif string.lower(v.Name):find("stage") then
                 if txt ~= "" then data.stage = txt end
             end
-            
-            -- Ищем Time (формат 00:00)
             if string.find(txt, "%d+:%d+") then
                 local t = string.match(txt, "(%d+:%d+)")
                 if t then data.time = t end
             elseif string.lower(v.Name):find("time") then
                 if txt ~= "" then data.time = txt end
             end
-
-            -- Ищем Waves
             if string.lower(v.Name):find("wave") or string.find(txt, "Wave") then
                 local w = string.match(txt, "(%d+)")
                 if w then data.waves = w end
             end
-
-            -- Ищем Coins
             if string.lower(v.Name):find("coin") or string.find(txt, "Coin") then
                 local c = string.match(txt, "(%d+)")
                 if c then data.coins = c end
@@ -232,24 +225,14 @@ end
 
 local function sendMatchWebhook(isVictory, endScreen)
     if not Settings.WebhookMatch then return end
-    if tick() - lastWebhookSent < 15 then return end -- Защита от спама (15 секунд)
+    if tick() - lastWebhookSent < 15 then return end
     lastWebhookSent = tick()
-
-    -- Ждем 2.5 секунды, чтобы интерфейс игры прогрузил все цифры
     task.wait(2.5) 
-    
     local matchData = parseEndScreen(endScreen)
-    
     local title = isVictory and "🏆 Sorcerer Tower Defense | Victory" or "💀 Sorcerer Tower Defense | Defeat"
     local color = isVictory and 65280 or 16711680
     local desc = string.format(
-        "**Stage:** %s\n\n" ..
-        "**Player Info**\n" ..
-        "**Name:** %s\n\n" ..
-        "**Clear Time**\t**Waves**\t**Matches**\n" ..
-        "%s\t%s\t1\n\n" ..
-        "**Match Rewards**\n" ..
-        "**Coins:** +%s",
+        "**Stage:** %s\n\n**Player Info**\n**Name:** %s\n\n**Clear Time**\t**Waves**\t**Matches**\n%s\t%s\t1\n\n**Match Rewards**\n**Coins:** +%s",
         matchData.stage, LocalPlayer.Name, matchData.time, matchData.waves, matchData.coins
     )
     sendWebhook(title, desc, color)
@@ -285,14 +268,37 @@ local function getFullServerJobId(minPlayers)
     end
     return bestJobId, bestCount
 end
-local function teleportToFullServer(minPlayers)
-    showToast("Сервер", "Ищу сервер с " .. minPlayers .. "+ игроков...", Color3.fromRGB(200, 150, 50))
+
+-- ОБНОВЛЕННАЯ ФУНКЦИЯ С ПОВТОРОМ
+local function teleportToFullServer(minPlayers, retryCount)
+    retryCount = retryCount or 0
+    
+    -- Если 3 раза не удалось, кидаем на рандом
+    if retryCount >= 3 then
+        showToast("Сервер", "3 попытки не удались. Кидаю на рандом.", Color3.fromRGB(255, 100, 100))
+        task.wait(1)
+        pcall(function() TeleportService:Teleport(game.PlaceId, LocalPlayer) end)
+        return
+    end
+
+    showToast("Сервер", "Ищу сервер ("..(retryCount+1).."/3) с " .. minPlayers .. "+ игроков...", Color3.fromRGB(200, 150, 50))
     task.spawn(function()
         local jobId, count = getFullServerJobId(minPlayers)
         if jobId then
             showToast("Сервер", "Найден с " .. count .. " игроками! Захожу...", Color3.fromRGB(100, 255, 100))
             task.wait(1)
             pcall(function() TeleportService:TeleportToPlaceInstance(game.PlaceId, jobId, LocalPlayer) end)
+            
+            -- Ждем 10 секунд и проверяем, перекинуло ли нас
+            task.spawn(function()
+                task.wait(10)
+                -- Если мы все еще в игре, значит телепорт не сработал
+                if LocalPlayer.Parent and Workspace:FindFirstChild(LocalPlayer.Name) then
+                    showToast("Сервер", "Телепорт не сработал. Повтор...", Color3.fromRGB(255, 150, 50))
+                    teleportToFullServer(minPlayers, retryCount + 1)
+                end
+            end)
+            
         else
             showToast("Сервер", "Не найден, кидаю на рандомный.", Color3.fromRGB(255, 100, 100))
             task.wait(1)
@@ -1250,7 +1256,6 @@ local function handleMatchEnd()
             if v:IsA("TextLabel") and string.find(string.lower(v.Text), "victory") then isVictory = true break end
         end
         
-        -- Отправляем вебхук (внутри sendMatchWebhook есть защита от спама)
         task.spawn(function() sendMatchWebhook(isVictory, endScreen) end)
 
         if Settings.AutoPlayState and not Settings.AutoLeaveState then
