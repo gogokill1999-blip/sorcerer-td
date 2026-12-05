@@ -5,6 +5,7 @@
 -- [FIX] Парсинг экрана EndScreen теперь ждет прогрузки данных
 -- [FIX] Правильное чтение Stage, Time, Waves, Coins
 -- [FIX] Добавлен повторный поиск сервера (если телепорт не сработал за 10 сек)
+-- [FIX] enterPortal: 1 попытка входа, потом главный цикл ищет портал заново
 -- ============================================================
 
 local Players = game:GetService("Players")
@@ -872,6 +873,7 @@ local function isInPortalWait()
     return false
 end
 
+-- ИЗМЕНЕНО: 1 попытка входа вместо 3
 local function enterPortal(portal)
     local targetPart = portal:FindFirstChildWhichIsA("BasePart")
     local prompt = portal:FindFirstChildWhichIsA("ProximityPrompt", true)
@@ -882,27 +884,27 @@ local function enterPortal(portal)
     teleportTo(targetPart.Position)
     task.wait(0.4)
 
-    for i = 1, 3 do
-        pcall(function()
-            prompt:InputHoldBegin()
-            task.wait(prompt.HoldDuration or 1.5)
-            prompt:InputHoldEnd()
-        end)
-        if fireproximityprompt then pcall(fireproximityprompt, prompt) end
-        task.wait(0.3)
-        if isInPortalWait() then 
-            local pg = LocalPlayer:FindFirstChild("PlayerGui")
-            local ptGui = pg:FindFirstChild("PinataTeleport")
-            local pcLbl = ptGui:FindFirstChild("PlayerCount", true)
-            local count = 1
-            if pcLbl then
-                local curStr = pcLbl.Text:match("(%d+)%s*/")
-                if curStr then count = tonumber(curStr) end
-            end
-            task.spawn(function() sendPortalWebhook(count) end)
-            return true 
+    -- Одна попытка нажать E
+    pcall(function()
+        prompt:InputHoldBegin()
+        task.wait(prompt.HoldDuration or 1.5)
+        prompt:InputHoldEnd()
+    end)
+    if fireproximityprompt then pcall(fireproximityprompt, prompt) end
+    task.wait(0.3)
+
+    -- Проверяем, зашли ли
+    if isInPortalWait() then
+        local pg = LocalPlayer:FindFirstChild("PlayerGui")
+        local ptGui = pg:FindFirstChild("PinataTeleport")
+        local pcLbl = ptGui:FindFirstChild("PlayerCount", true)
+        local count = 1
+        if pcLbl then
+            local curStr = pcLbl.Text:match("(%d+)%s*/")
+            if curStr then count = tonumber(curStr) end
         end
-        task.wait(0.5)
+        task.spawn(function() sendPortalWebhook(count) end)
+        return true
     end
     return false
 end
@@ -1212,8 +1214,8 @@ task.spawn(function()
                 showToast("Пеньята", "Успешный вход!", Color3.fromRGB(100, 255, 100))
                 pinataStatus.Text = "Успешно зашли!"
             else
-                pinataStatus.Text = "Ошибка входа, пробуем снова..."
-                task.wait(2)
+                pinataStatus.Text = "Ошибка входа, ищу портал заново..."
+                task.wait(1)
             end
             pinataLastState = ""
         end)
