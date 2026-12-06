@@ -2,11 +2,12 @@ local P = game:GetService("Players").LocalPlayer
 local G = P:WaitForChild("PlayerGui")
 local RS = game:GetService("ReplicatedStorage")
 
--- Универсальная функция клика (работает на всех экзекуторах)
 local function click(btn)
     if not btn then return end
-    if firesignal then pcall(firesignal, btn.MouseButton1Click) end
-    pcall(function() btn:Click() end)
+    if firesignal then pcall(firesignal, btn.MouseButton1Click) 
+    elseif getconnections then
+        for _, c in ipairs(getconnections(btn.MouseButton1Click)) do pcall(c.Fire) end
+    else pcall(function() btn:Click() end) end
 end
 
 local El = {
@@ -21,31 +22,39 @@ end
 
 local function getMax()
     local S = G:FindFirstChild("Story")
-    if not S then return 1, "Normal" end
-    S.Enabled = true task.wait(0.3)
-    local F = S:FindFirstChild("Frame")
-    if not F then return 1, "Normal" end
+    if not S or not S:FindFirstChild("Frame") then return 1, "Normal" end
+    local F = S.Frame
     
     local function check(Frame)
-        for i = 15, 1, -1 do
-            local b = Frame:FindFirstChild(tostring(i))
-            if b and b.Visible then
-                local lock = b:FindFirstChild("Lock") or b:FindFirstChild("Locked")
-                if not (lock and lock.Visible) then return i end
+        if not Frame then return 0 end
+        local max = 0
+        for _, b in ipairs(Frame:GetChildren()) do
+            if b:IsA("GuiObject") and b.Name ~= "Template" then
+                local title = b:FindFirstChild("Title")
+                local txt = title and title.Text or b.Name
+                local n = tonumber(txt:match("%d+"))
+                if n then
+                    local locked = false
+                    -- Ищем любой замок (Lock, Locked, LockIcon и т.д.)
+                    for _, v in ipairs(b:GetDescendants()) do
+                        if string.find(string.lower(v.Name), "lock") and v:IsA("GuiObject") and v.Visible then
+                            locked = true
+                            break
+                        end
+                    end
+                    if not b.Visible then locked = true end
+                    
+                    if not locked and n > max then max = n end
+                end
             end
         end
-        return 0
+        return max
     end
 
-    click(F:FindFirstChild("HellBtn")) 
-    task.wait(0.3)
-    local hMax = check(F:FindFirstChild("HellStage"):FindFirstChild("Frame"))
-    if hMax > 0 then S.Enabled = false return hMax, "Hell" end
+    local hMax = check(F:FindFirstChild("HellStage") and F.HellStage:FindFirstChild("Frame"))
+    if hMax > 0 then return hMax, "Hell" end
 
-    click(F:FindFirstChild("NormalBtn")) 
-    task.wait(0.3)
-    local nMax = check(F:FindFirstChild("NormalStage"):FindFirstChild("Frame"))
-    S.Enabled = false
+    local nMax = check(F:FindFirstChild("NormalStage") and F.NormalStage:FindFirstChild("Frame"))
     return (nMax > 0 and nMax or 1), "Normal"
 end
 
@@ -71,12 +80,33 @@ local function Play()
 
     if closest then
         RS.Remotes.Teleporters.ChooseStage:FireServer(closest, stg, mode, false)
-        print("Запрос на телепорт отправлен!")
+        print("Запрос отправлен. Ждем подтверждения...")
         
-        task.wait(2)
+        -- Ждем 3 секунды. Если меню телепорта не появилось — сервер отклонил запрос.
+        local success = false
+        for _ = 1, 10 do
+            task.wait(0.3)
+            local TM = G:FindFirstChild("Story") and G.Story:FindFirstChild("TeleMenu")
+            if TM and TM.Visible then
+                success = true
+                break
+            end
+        end
+
+        if not success then
+            print("Не удалось зайти на " .. mode .. " " .. stg .. ". Стейдж закрыт.")
+            if mode == "Hell" then
+                print("Авто-переход на Normal Stage 1...")
+                RS.Remotes.Teleporters.ChooseStage:FireServer(closest, 1, "Normal", false)
+                task.wait(2)
+            end
+        end
+        
+        -- Нажимаем старт
         for _, obj in ipairs(G:GetDescendants()) do
             if obj:IsA("GuiButton") and obj.Visible then
-                local txt = string.lower(obj.Name) .. string.lower(obj.Text)
+                local txt = string.lower(obj.Name)
+                if obj:IsA("TextButton") then txt = txt .. string.lower(obj.Text) end
                 if txt:find("start") or txt:find("play") or txt:find("начать") then
                     click(obj)
                     print("Нажата кнопка Старт!")
