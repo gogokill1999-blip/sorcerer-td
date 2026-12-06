@@ -2,16 +2,7 @@ local P = game:GetService("Players").LocalPlayer
 local G = P:WaitForChild("PlayerGui")
 local RS = game:GetService("ReplicatedStorage")
 
-local hellLocked = false -- Запоминаем, что Hell закрыт
-
-local function click(btn)
-    if not btn then return end
-    if firesignal then pcall(firesignal, btn.MouseButton1Click) 
-    elseif getconnections then
-        for _, c in ipairs(getconnections(btn.MouseButton1Click)) do pcall(c.Fire) end
-    else pcall(function() btn:Click() end) end
-end
-
+-- Координаты лифтов (1: 1-5, 2: 6-10, 3: 11-15)
 local El = {
     [1] = {Vector3.new(-322, 17, 2984), Vector3.new(-361, 17, 3025)},
     [2] = {Vector3.new(-346, 17, 2960), Vector3.new(-386, 17, 2998)},
@@ -22,55 +13,25 @@ local function tp(p)
     if P.Character then P.Character:PivotTo(CFrame.new(p + Vector3.new(0, 3, 0))) end 
 end
 
-local function getMax()
-    local S = G:FindFirstChild("Story")
-    if not S or not S:FindFirstChild("Frame") then return 1, "Normal" end
-    local F = S.Frame
-    
-    local function check(Frame)
-        if not Frame then return 0 end
-        local max = 0
-        for _, b in ipairs(Frame:GetChildren()) do
-            if b:IsA("GuiObject") and b.Name ~= "Template" then
-                local title = b:FindFirstChild("Title")
-                local txt = title and title.Text or b.Name
-                local n = tonumber(txt:match("%d+"))
-                if n then
-                    local locked = false
-                    for _, v in ipairs(b:GetDescendants()) do
-                        if string.find(string.lower(v.Name), "lock") and v:IsA("GuiObject") and v.Visible then
-                            locked = true break
-                        end
-                    end
-                    if not locked and n > max then max = n end
-                end
-            end
-        end
-        return max
-    end
-
-    -- Если Hell НЕ заблокирован, проверяем его
-    if not hellLocked then
-        local hMax = check(F:FindFirstChild("HellStage") and F.HellStage:FindFirstChild("Frame"))
-        if hMax > 0 then return hMax, "Hell" end
-    end
-
-    -- Иначе (или если Hell пуст) ищем в Normal
-    local nMax = check(F:FindFirstChild("NormalStage") and F.NormalStage:FindFirstChild("Frame"))
-    return (nMax > 0 and nMax or 1), "Normal"
+local function click(btn)
+    if not btn then return end
+    if firesignal then pcall(firesignal, btn.MouseButton1Click) 
+    elseif getconnections then
+        for _, c in ipairs(getconnections(btn.MouseButton1Click)) do pcall(c.Fire) end
+    else pcall(function() btn:Click() end) end
 end
 
-local function Play()
-    local stg, mode = getMax()
-    print("Выбран Stage: " .. stg .. " | Mode: " .. mode)
-    
+local function TryJoin(stg, mode)
+    -- Определяем нужный лифт по номеру стейджа
     local id = (stg >= 11) and 3 or ((stg >= 6) and 2 or 1)
     
-    tp(El[id][1]) task.wait(0.4) tp(El[id][2]) task.wait(0.5)
+    -- Телепортируемся к лифту
+    tp(El[id][1]) task.wait(0.3) 
+    tp(El[id][2]) task.wait(0.5)
 
+    -- Ищем сам объект лифта
     local hrp = P.Character and P.Character.HumanoidRootPart
     local closest, dist = nil, 50
-    
     if hrp then
         for _, v in ipairs(workspace:GetDescendants()) do
             if v.Name:match("Teleporter") and v:FindFirstChildWhichIsA("BasePart") then
@@ -81,47 +42,40 @@ local function Play()
     end
 
     if closest then
+        print("Пробую: " .. mode .. " " .. stg .. " (Лифт " .. id .. ")")
         RS.Remotes.Teleporters.ChooseStage:FireServer(closest, stg, mode, false)
-        print("Запрос отправлен. Ждем подтверждения...")
+        task.wait(1.5) 
         
-        local success = false
-        for _ = 1, 10 do
-            task.wait(0.3)
-            local TM = G:FindFirstChild("Story") and G.Story:FindFirstChild("TeleMenu")
-            if TM and TM.Visible then
-                success = true
-                break
-            end
-        end
-
-        -- Если не удалось зайти
-        if not success then
-            print("Не удалось зайти на " .. mode .. " " .. stg .. ". Стейдж закрыт.")
-            if mode == "Hell" then
-                -- Блокируем Hell и сразу перезапускаем поиск!
-                hellLocked = true
-                print("Блокирую Hell. Ищу максимальный стейдж в Normal...")
-                task.wait(1)
-                Play() -- Рекурсивный вызов, чтобы сразу зайти в Normal
-                return
-            end
-        end
-        
-        -- Нажимаем старт
-        for _, obj in ipairs(G:GetDescendants()) do
-            if obj:IsA("GuiButton") and obj.Visible then
-                local txt = string.lower(obj.Name)
-                if obj:IsA("TextButton") then txt = txt .. string.lower(obj.Text) end
-                if txt:find("start") or txt:find("play") or txt:find("начать") then
-                    click(obj)
-                    print("Нажата кнопка Старт!")
-                    break
+        -- Проверяем, пустил ли сервер
+        local TM = G:FindFirstChild("Story") and G.Story:FindFirstChild("TeleMenu")
+        if TM and TM.Visible then
+            print("УСПЕХ! Зашли на " .. mode .. " " .. stg)
+            
+            -- Жмем Начать
+            for _, obj in ipairs(G:GetDescendants()) do
+                if obj:IsA("GuiButton") and obj.Visible then
+                    local txt = string.lower(obj.Name)
+                    if obj:IsA("TextButton") then txt = txt .. string.lower(obj.Text) end
+                    if txt:find("start") or txt:find("play") or txt:find("начать") then
+                        click(obj) 
+                        break
+                    end
                 end
             end
+            return true
         end
-    else
-        print("Лифт не найден рядом с координатами!")
     end
+    return false
 end
 
-Play()
+local function AutoPlay()
+    -- Перебираем от 15 до 1
+    for stg = 15, 1, -1 do
+        -- Сначала пробуем Hell, если не вышло — Normal
+        if TryJoin(stg, "Hell") then return end
+        if TryJoin(stg, "Normal") then return end
+    end
+    print("Не удалось зайти ни на один стейдж. Проверь, не в лобби ли ты.")
+end
+
+AutoPlay()
