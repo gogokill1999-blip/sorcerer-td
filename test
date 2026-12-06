@@ -2,6 +2,8 @@ local P = game:GetService("Players").LocalPlayer
 local G = P:WaitForChild("PlayerGui")
 local RS = game:GetService("ReplicatedStorage")
 
+local hellLocked = false -- Запоминаем, что Hell закрыт
+
 local function click(btn)
     if not btn then return end
     if firesignal then pcall(firesignal, btn.MouseButton1Click) 
@@ -35,15 +37,11 @@ local function getMax()
                 local n = tonumber(txt:match("%d+"))
                 if n then
                     local locked = false
-                    -- Ищем любой замок (Lock, Locked, LockIcon и т.д.)
                     for _, v in ipairs(b:GetDescendants()) do
                         if string.find(string.lower(v.Name), "lock") and v:IsA("GuiObject") and v.Visible then
-                            locked = true
-                            break
+                            locked = true break
                         end
                     end
-                    if not b.Visible then locked = true end
-                    
                     if not locked and n > max then max = n end
                 end
             end
@@ -51,9 +49,13 @@ local function getMax()
         return max
     end
 
-    local hMax = check(F:FindFirstChild("HellStage") and F.HellStage:FindFirstChild("Frame"))
-    if hMax > 0 then return hMax, "Hell" end
+    -- Если Hell НЕ заблокирован, проверяем его
+    if not hellLocked then
+        local hMax = check(F:FindFirstChild("HellStage") and F.HellStage:FindFirstChild("Frame"))
+        if hMax > 0 then return hMax, "Hell" end
+    end
 
+    -- Иначе (или если Hell пуст) ищем в Normal
     local nMax = check(F:FindFirstChild("NormalStage") and F.NormalStage:FindFirstChild("Frame"))
     return (nMax > 0 and nMax or 1), "Normal"
 end
@@ -82,7 +84,6 @@ local function Play()
         RS.Remotes.Teleporters.ChooseStage:FireServer(closest, stg, mode, false)
         print("Запрос отправлен. Ждем подтверждения...")
         
-        -- Ждем 3 секунды. Если меню телепорта не появилось — сервер отклонил запрос.
         local success = false
         for _ = 1, 10 do
             task.wait(0.3)
@@ -93,12 +94,16 @@ local function Play()
             end
         end
 
+        -- Если не удалось зайти
         if not success then
             print("Не удалось зайти на " .. mode .. " " .. stg .. ". Стейдж закрыт.")
             if mode == "Hell" then
-                print("Авто-переход на Normal Stage 1...")
-                RS.Remotes.Teleporters.ChooseStage:FireServer(closest, 1, "Normal", false)
-                task.wait(2)
+                -- Блокируем Hell и сразу перезапускаем поиск!
+                hellLocked = true
+                print("Блокирую Hell. Ищу максимальный стейдж в Normal...")
+                task.wait(1)
+                Play() -- Рекурсивный вызов, чтобы сразу зайти в Normal
+                return
             end
         end
         
