@@ -2,6 +2,13 @@ local P = game:GetService("Players").LocalPlayer
 local G = P:WaitForChild("PlayerGui")
 local RS = game:GetService("ReplicatedStorage")
 
+-- Универсальная функция клика (работает на всех экзекуторах)
+local function click(btn)
+    if not btn then return end
+    if firesignal then pcall(firesignal, btn.MouseButton1Click) end
+    pcall(function() btn:Click() end)
+end
+
 local El = {
     [1] = {Vector3.new(-322, 17, 2984), Vector3.new(-361, 17, 3025)},
     [2] = {Vector3.new(-346, 17, 2960), Vector3.new(-386, 17, 2998)},
@@ -22,17 +29,22 @@ local function getMax()
     local function check(Frame)
         for i = 15, 1, -1 do
             local b = Frame:FindFirstChild(tostring(i))
-            if b and b.Visible and not (b:FindFirstChild("Lock") and b:FindFirstChild("Lock").Visible) then return i end
+            if b and b.Visible then
+                local lock = b:FindFirstChild("Lock") or b:FindFirstChild("Locked")
+                if not (lock and lock.Visible) then return i end
+            end
         end
         return 0
     end
 
-    F.HellBtn:Click() task.wait(0.2)
-    local hMax = check(F.HellStage.Frame)
+    click(F:FindFirstChild("HellBtn")) 
+    task.wait(0.3)
+    local hMax = check(F:FindFirstChild("HellStage"):FindFirstChild("Frame"))
     if hMax > 0 then S.Enabled = false return hMax, "Hell" end
 
-    F.NormalBtn:Click() task.wait(0.2)
-    local nMax = check(F.NormalStage.Frame)
+    click(F:FindFirstChild("NormalBtn")) 
+    task.wait(0.3)
+    local nMax = check(F:FindFirstChild("NormalStage"):FindFirstChild("Frame"))
     S.Enabled = false
     return (nMax > 0 and nMax or 1), "Normal"
 end
@@ -41,34 +53,32 @@ local function Play()
     local stg, mode = getMax()
     print("Выбран Stage: " .. stg .. " | Mode: " .. mode)
     
-    -- Выбираем лифт
     local id = (stg >= 11) and 3 or ((stg >= 6) and 2 or 1)
     
-    -- Телепорт к лифту
     tp(El[id][1]) task.wait(0.4) tp(El[id][2]) task.wait(0.5)
 
-    -- Ищем сам объект лифта
     local hrp = P.Character and P.Character.HumanoidRootPart
     local closest, dist = nil, 50
-    for _, v in ipairs(workspace:GetDescendants()) do
-        if v.Name:match("Teleporter") and v:FindFirstChildWhichIsA("BasePart") then
-            local d = (v:FindFirstChildWhichIsA("BasePart").Position - hrp.Position).Magnitude
-            if d < dist then dist = d closest = v end
+    
+    if hrp then
+        for _, v in ipairs(workspace:GetDescendants()) do
+            if v.Name:match("Teleporter") and v:FindFirstChildWhichIsA("BasePart") then
+                local d = (v:FindFirstChildWhichIsA("BasePart").Position - hrp.Position).Magnitude
+                if d < dist then dist = d closest = v end
+            end
         end
     end
 
-    -- Отправляем запрос
     if closest then
         RS.Remotes.Teleporters.ChooseStage:FireServer(closest, stg, mode, false)
         print("Запрос на телепорт отправлен!")
         
-        -- Ждем появления лобби и жмем "Начать", если нужно
         task.wait(2)
         for _, obj in ipairs(G:GetDescendants()) do
             if obj:IsA("GuiButton") and obj.Visible then
                 local txt = string.lower(obj.Name) .. string.lower(obj.Text)
                 if txt:find("start") or txt:find("play") or txt:find("начать") then
-                    obj:Click()
+                    click(obj)
                     print("Нажата кнопка Старт!")
                     break
                 end
