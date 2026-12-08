@@ -1,5 +1,5 @@
 -- ============================================================
--- Sorcerer TD | Premium Squad Hub (FPS Ultra Edition)
+-- Sorcerer TD | Premium Squad Hub (VIP Auto-Join Edition)
 -- ============================================================
 local SCRIPT_URL = "https://raw.githubusercontent.com/gogokill1999-blip/sorcerer-td/refs/heads/main/farm-15" 
 
@@ -16,6 +16,7 @@ local UserInputService = game:GetService("UserInputService")
 local HttpService = game:GetService("HttpService")
 local TweenService = game:GetService("TweenService")
 local Lighting = game:GetService("Lighting")
+local TeleportService = game:GetService("TeleportService")
 local VirtualUser = game:GetService("VirtualUser")
 local LocalPlayer = Players.LocalPlayer
 local G = LocalPlayer:WaitForChild("PlayerGui")
@@ -28,7 +29,8 @@ local DefaultSettings = {
     SquadPlayers = {LocalPlayer.Name, "", "", ""},
     SquadAutoStart = false,
     AutoLeaveState = false, AutoPlayState = false, AntiAFK = true,
-    FPSBoost = false
+    FPSBoost = false, 
+    VIPLink = "https://www.roblox.com/share?code=5ddfc25864ae6d4eb4c2d8dd729510e5&type=Server"
 }
 local Settings = {}
 for k, v in pairs(DefaultSettings) do Settings[k] = v end
@@ -51,6 +53,10 @@ local function tp(pos)
     if LocalPlayer.Character and LocalPlayer.Character:FindFirstChild("HumanoidRootPart") then 
         LocalPlayer.Character:PivotTo(CFrame.new(pos + Vector3.new(0, 3, 0))) 
     end 
+end
+
+local function IsVIP()
+    return game.PrivateServerId ~= "" and game.PrivateServerId ~= "0"
 end
 
 local El = {
@@ -76,7 +82,7 @@ local function RunSquad()
 
     if LocalPlayer.Name == hostName then
         -- ================= ХОСТ =================
-        if squadStatusLabel then squadStatusLabel.Text = "Жду сквад..." end
+        if squadStatusLabel then squadStatusLabel.Text = "Жду сквад на VIP..." end
         while isSquadRunning do
             local allHere = true
             for _, name in ipairs(allNames) do
@@ -84,7 +90,9 @@ local function RunSquad()
             end
             
             if allHere then
-                task.wait(3)
+                -- Ждем 10 секунд по твоему запросу
+                if squadStatusLabel then squadStatusLabel.Text = "Все на месте! Жду 10 сек..." end
+                task.wait(10)
                 if not isSquadRunning then return end
                 
                 if squadStatusLabel then squadStatusLabel.Text = "Создаю лобби..." end
@@ -124,7 +132,6 @@ local function RunSquad()
                             created = true
                             break
                         elseif TM and TM.Visible then
-                            if squadStatusLabel then squadStatusLabel.Text = "Чужое лобби. Выхожу..." end
                             if TM:FindFirstChild("Leave") then click(TM:FindFirstChild("Leave")) end
                             if HL and closest then pcall(function() HL:FireServer(closest) end) end
                             task.wait(1.5)
@@ -167,7 +174,6 @@ local function RunSquad()
                                 created = true
                                 break
                             elseif TM and TM.Visible then
-                                if squadStatusLabel then squadStatusLabel.Text = "Чужое лобби. Выхожу..." end
                                 if TM:FindFirstChild("Leave") then click(TM:FindFirstChild("Leave")) end
                                 if HL and closest then pcall(function() HL:FireServer(closest) end) end
                                 task.wait(1.5)
@@ -190,7 +196,6 @@ local function RunSquad()
                         local currentLeave = currentTM:FindFirstChild("Leave")
                         
                         if not currentStart or not currentStart.Visible then
-                            if squadStatusLabel then squadStatusLabel.Text = "Баг лобби. Выхожу..." end
                             if currentLeave then click(currentLeave) end
                             task.wait(2)
                             break
@@ -243,7 +248,7 @@ local function RunSquad()
         local lastAttempt = 0
 
         while isSquadRunning do
-            task.wait(0.25) -- Фиксация каждые 0.25 секунды
+            task.wait(0.25)
             local host = Players:FindFirstChild(hostName)
             
             if host and host.Character and host.Character:FindFirstChild("HumanoidRootPart") then
@@ -256,7 +261,6 @@ local function RunSquad()
                     lastHostPos = currentPos
                 end
                 
-                -- Ждем 5 секунд
                 if stationaryTime >= 5 and tick() - lastAttempt > 8 then
                     local closestElId = nil
                     local minDist = 9999
@@ -316,6 +320,43 @@ local function RunSquad()
     end
 end
 
+-- ============ УМНЫЙ СТАРТ ============
+local function SmartStart()
+    if not IsVIP() then
+        if squadStatusLabel then squadStatusLabel.Text = "Захожу на VIP сервер..." end
+        
+        local link = Settings.VIPLink
+        local code = string.match(link, "code=(%w+)") or string.match(link, "privateServerLinkCode=(%w+)")
+        if not code then code = link end
+        
+        local hostName = Settings.SquadPlayers[1]
+        local playersToTp = {}
+        
+        if LocalPlayer.Name == hostName then
+            for i = 1, 4 do
+                local name = Settings.SquadPlayers[i]
+                if name and name ~= "" then
+                    local p = Players:FindFirstChild(name)
+                    if p then table.insert(playersToTp, p) end
+                end
+            end
+        else
+            table.insert(playersToTp, LocalPlayer)
+        end
+        
+        if #playersToTp > 0 then
+            local ok = pcall(function()
+                TeleportService:TeleportToPrivateServer(game.PlaceId, code, playersToTp)
+            end)
+            if not ok then
+                if squadStatusLabel then squadStatusLabel.Text = "Ошибка: нет доступа к VIP" end
+            end
+        end
+    else
+        RunSquad()
+    end
+end
+
 -- ============ MEGA FPS BOOST ============
 local originalSettings = {}
 local fpsConnection = nil
@@ -323,9 +364,7 @@ local fpsConnection = nil
 local function stripObject(v)
     if v:IsA("BasePart") then
         v.CastShadow = false
-        if v.Material ~= Enum.Material.SmoothPlastic then
-            v.Material = Enum.Material.SmoothPlastic
-        end
+        if v.Material ~= Enum.Material.SmoothPlastic then v.Material = Enum.Material.SmoothPlastic end
     elseif v:IsA("ParticleEmitter") or v:IsA("Smoke") or v:IsA("Fire") or v:IsA("Sparkles") or v:IsA("Highlight") then
         v.Enabled = false
     elseif v:IsA("Beam") or v:IsA("Trail") then
@@ -338,7 +377,6 @@ local function stripObject(v)
 end
 
 local function EnableFPSBoost()
-    -- 1. Свет и эффекты
     originalSettings.Lighting = {}
     for _, v in ipairs(Lighting:GetChildren()) do
         if v:IsA("Sky") or v:IsA("Atmosphere") or v:IsA("PostEffect") then
@@ -348,9 +386,7 @@ local function EnableFPSBoost()
     end
     originalSettings.GlobalShadows = Lighting.GlobalShadows
     Lighting.GlobalShadows = false
-    Lighting.FogEnd = 100000
     
-    -- 2. Вода (Terrain)
     local terrain = Workspace:FindFirstChildOfClass("Terrain")
     if terrain then
         originalSettings.WaterWaveSize = terrain.WaterWaveSize
@@ -361,7 +397,6 @@ local function EnableFPSBoost()
         terrain.WaterTransparency = 1
     end
 
-    -- 3. Очистка всего, что есть сейчас
     task.spawn(function()
         for _, v in ipairs(Workspace:GetDescendants()) do stripObject(v) end
         for _, p in ipairs(Players:GetPlayers()) do
@@ -371,12 +406,9 @@ local function EnableFPSBoost()
         end
     end)
     
-    -- 4. Автоматическая очистка НОВЫХ объектов (враги, башни, эффекты)
     if fpsConnection then fpsConnection:Disconnect() end
     fpsConnection = Workspace.DescendantAdded:Connect(function(v)
-        if Settings.FPSBoost then
-            task.defer(function() pcall(stripObject, v) end)
-        end
+        if Settings.FPSBoost then task.defer(function() pcall(stripObject, v) end) end
     end)
 end
 
@@ -404,8 +436,8 @@ ScreenGui.ResetOnSpawn = false
 ScreenGui.Parent = G
 
 local MainFrame = Instance.new("Frame")
-MainFrame.Size = UDim2.new(0, 460, 0, 460)
-MainFrame.Position = UDim2.new(0.5, -230, 0.5, -230)
+MainFrame.Size = UDim2.new(0, 460, 0, 530)
+MainFrame.Position = UDim2.new(0.5, -230, 0.5, -265)
 MainFrame.BackgroundColor3 = Color3.fromRGB(15, 15, 22)
 MainFrame.Active = true
 MainFrame.Parent = ScreenGui
@@ -423,7 +455,7 @@ local Title = Instance.new("TextLabel", TopBar)
 Title.Size = UDim2.new(1, -100, 1, 0)
 Title.Position = UDim2.new(0, 15, 0, 0)
 Title.BackgroundTransparency = 1
-Title.Text = "Squad Hub | Premium"
+Title.Text = "Squad Hub | VIP Edition"
 Title.TextColor3 = Color3.fromRGB(200, 180, 255)
 Title.Font = Enum.Font.GothamBold
 Title.TextSize = 14
@@ -452,10 +484,25 @@ Content.Size = UDim2.new(1, -20, 1, -50)
 Content.Position = UDim2.new(0, 10, 0, 45)
 Content.BackgroundTransparency = 1
 
+local function createBtn(parent, text, pos, size, color)
+    local b = Instance.new("TextButton", parent)
+    b.Size = size
+    b.Position = pos
+    b.BackgroundColor3 = color
+    b.Text = text
+    b.TextColor3 = Color3.fromRGB(255, 255, 255)
+    b.Font = Enum.Font.GothamBold
+    b.TextSize = 12
+    Instance.new("UICorner", b).CornerRadius = UDim.new(0, 6)
+    b.MouseEnter:Connect(function() TweenService:Create(b, TweenInfo.new(0.2), {BackgroundTransparency = 0.2}):Play() end)
+    b.MouseLeave:Connect(function() TweenService:Create(b, TweenInfo.new(0.2), {BackgroundTransparency = 0}):Play() end)
+    return b
+end
+
+-- 1. КАРТОЧКА СКВАДА
 local SquadCard = Instance.new("Frame", Content)
 SquadCard.Size = UDim2.new(1, 0, 0, 210)
 SquadCard.BackgroundColor3 = Color3.fromRGB(25, 25, 35)
-SquadCard.BorderSizePixel = 0
 Instance.new("UICorner", SquadCard).CornerRadius = UDim.new(0, 8)
 Instance.new("UIStroke", SquadCard).Color = Color3.fromRGB(60, 60, 90)
 
@@ -483,21 +530,6 @@ for i = 1, 4 do
     box.FocusLost:Connect(function() Settings.SquadPlayers[i] = box.Text saveSettings() end)
 end
 
-local function createBtn(parent, text, pos, size, color)
-    local b = Instance.new("TextButton", parent)
-    b.Size = size
-    b.Position = pos
-    b.BackgroundColor3 = color
-    b.Text = text
-    b.TextColor3 = Color3.fromRGB(255, 255, 255)
-    b.Font = Enum.Font.GothamBold
-    b.TextSize = 12
-    Instance.new("UICorner", b).CornerRadius = UDim.new(0, 6)
-    b.MouseEnter:Connect(function() TweenService:Create(b, TweenInfo.new(0.2), {BackgroundTransparency = 0.2}):Play() end)
-    b.MouseLeave:Connect(function() TweenService:Create(b, TweenInfo.new(0.2), {BackgroundTransparency = 0}):Play() end)
-    return b
-end
-
 local AutoStartBtn = createBtn(SquadCard, Settings.SquadAutoStart and "Авто-Старт: ВКЛ" or "Авто-Старт: ВЫКЛ", UDim2.new(0, 10, 0, 125), UDim2.new(0, 200, 0, 32), Settings.SquadAutoStart and Color3.fromRGB(50, 200, 100) or Color3.fromRGB(200, 60, 60))
 AutoStartBtn.MouseButton1Click:Connect(function()
     Settings.SquadAutoStart = not Settings.SquadAutoStart
@@ -507,23 +539,56 @@ AutoStartBtn.MouseButton1Click:Connect(function()
 end)
 
 local StartBtn = createBtn(SquadCard, "Запустить Сквад", UDim2.new(0, 220, 0, 125), UDim2.new(0, 200, 0, 32), Color3.fromRGB(90, 60, 220))
-StartBtn.MouseButton1Click:Connect(function() task.spawn(RunSquad) end)
+StartBtn.MouseButton1Click:Connect(function() task.spawn(SmartStart) end)
 
 squadStatusLabel = Instance.new("TextLabel", SquadCard)
 squadStatusLabel.Size = UDim2.new(1, -20, 0, 20)
 squadStatusLabel.Position = UDim2.new(0, 10, 0, 170)
 squadStatusLabel.BackgroundTransparency = 1
-squadStatusLabel.Text = "Ожидание..."
+squadStatusLabel.Text = IsVIP() and "На VIP сервере" or "В лобби (не VIP)"
 squadStatusLabel.TextColor3 = Color3.fromRGB(150, 200, 255)
 squadStatusLabel.Font = Enum.Font.GothamMedium
 squadStatusLabel.TextSize = 12
 squadStatusLabel.TextXAlignment = Enum.TextXAlignment.Left
 
+-- 2. КАРТОЧКА VIP
+local VIPCard = Instance.new("Frame", Content)
+VIPCard.Size = UDim2.new(1, 0, 0, 90)
+VIPCard.Position = UDim2.new(0, 0, 0, 220)
+VIPCard.BackgroundColor3 = Color3.fromRGB(25, 25, 35)
+Instance.new("UICorner", VIPCard).CornerRadius = UDim.new(0, 8)
+Instance.new("UIStroke", VIPCard).Color = Color3.fromRGB(60, 60, 90)
+
+local V_Title = Instance.new("TextLabel", VIPCard)
+V_Title.Size = UDim2.new(1, -20, 0, 20)
+V_Title.Position = UDim2.new(0, 10, 0, 5)
+V_Title.BackgroundTransparency = 1
+V_Title.Text = "VIP Сервер (Приватный)"
+V_Title.TextColor3 = Color3.fromRGB(220, 220, 255)
+V_Title.Font = Enum.Font.GothamBold
+V_Title.TextXAlignment = Enum.TextXAlignment.Left
+
+local vipBox = Instance.new("TextBox", VIPCard)
+vipBox.Size = UDim2.new(1, -130, 0, 30)
+vipBox.Position = UDim2.new(0, 10, 0, 30)
+vipBox.BackgroundColor3 = Color3.fromRGB(15, 15, 22)
+vipBox.Text = Settings.VIPLink
+vipBox.PlaceholderText = "Ссылка на VIP..."
+vipBox.TextColor3 = Color3.fromRGB(255, 255, 255)
+vipBox.PlaceholderColor3 = Color3.fromRGB(100, 100, 120)
+vipBox.Font = Enum.Font.GothamMedium
+vipBox.TextSize = 12
+Instance.new("UICorner", vipBox).CornerRadius = UDim.new(0, 6)
+vipBox.FocusLost:Connect(function() Settings.VIPLink = vipBox.Text saveSettings() end)
+
+local JoinVIPBtn = createBtn(VIPCard, "Зайти", UDim2.new(1, -110, 0, 30), UDim2.new(0, 100, 0, 30), Color3.fromRGB(200, 150, 50))
+JoinVIPBtn.MouseButton1Click:Connect(function() task.spawn(SmartStart) end)
+
+-- 3. КАРТОЧКА МЕХАНИКИ + FPS
 local QoLCard = Instance.new("Frame", Content)
-QoLCard.Size = UDim2.new(1, 0, 0, 190)
-QoLCard.Position = UDim2.new(0, 0, 0, 220)
+QoLCard.Size = UDim2.new(1, 0, 0, 150)
+QoLCard.Position = UDim2.new(0, 0, 0, 320)
 QoLCard.BackgroundColor3 = Color3.fromRGB(25, 25, 35)
-QoLCard.BorderSizePixel = 0
 Instance.new("UICorner", QoLCard).CornerRadius = UDim.new(0, 8)
 Instance.new("UIStroke", QoLCard).Color = Color3.fromRGB(60, 60, 90)
 
@@ -610,9 +675,10 @@ task.spawn(function()
     end
 end)
 
+-- АВТО-СТАРТ ПРИ ЗАГРУЗКЕ
 task.spawn(function()
     task.wait(3) 
-    if Settings.SquadAutoStart then RunSquad() end
+    if Settings.SquadAutoStart then SmartStart() end
 end)
 
 -- ============ ПЕРЕТАСКИВАНИЕ И СВОРАЧИВАНИЕ ============
