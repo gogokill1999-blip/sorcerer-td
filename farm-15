@@ -1,5 +1,5 @@
 -- ============================================================
--- Sorcerer TD | Premium Squad Hub (VIP Auto-Join Edition)
+-- Sorcerer TD | Premium Squad Hub (VIP Direct API)
 -- ============================================================
 local SCRIPT_URL = "https://raw.githubusercontent.com/gogokill1999-blip/sorcerer-td/refs/heads/main/farm-15" 
 
@@ -55,10 +55,6 @@ local function tp(pos)
     end 
 end
 
-local function IsVIP()
-    return game.PrivateServerId ~= "" and game.PrivateServerId ~= "0"
-end
-
 local El = {
     [1] = {Vector3.new(-322, 17, 2984), Vector3.new(-361, 17, 3025)},
     [2] = {Vector3.new(-346, 17, 2960), Vector3.new(-386, 17, 2998)},
@@ -82,7 +78,7 @@ local function RunSquad()
 
     if LocalPlayer.Name == hostName then
         -- ================= ХОСТ =================
-        if squadStatusLabel then squadStatusLabel.Text = "Жду сквад на VIP..." end
+        if squadStatusLabel then squadStatusLabel.Text = "Жду сквад..." end
         while isSquadRunning do
             local allHere = true
             for _, name in ipairs(allNames) do
@@ -90,15 +86,13 @@ local function RunSquad()
             end
             
             if allHere then
-                -- Ждем 10 секунд по твоему запросу
                 if squadStatusLabel then squadStatusLabel.Text = "Все на месте! Жду 10 сек..." end
-                task.wait(10)
+                task.wait(10) 
                 if not isSquadRunning then return end
                 
                 if squadStatusLabel then squadStatusLabel.Text = "Создаю лобби..." end
                 local created, TM = false, nil
                 
-                -- Поиск лобби (Hellmode)
                 for stg = 15, 1, -1 do
                     local id = (stg >= 11) and 3 or ((stg >= 6) and 2 or 1)
                     tp(El[id][1]) task.wait(0.2) tp(El[id][2]) task.wait(0.4)
@@ -139,7 +133,6 @@ local function RunSquad()
                     end
                 end
                 
-                -- Поиск лобби (Normal)
                 if not created then
                     for stg = 15, 1, -1 do
                         local id = (stg >= 11) and 3 or ((stg >= 6) and 2 or 1)
@@ -182,7 +175,6 @@ local function RunSquad()
                     end
                 end
 
-                -- Если лобби создалось успешно и мы Хост
                 if created and TM then
                     if squadStatusLabel then squadStatusLabel.Text = "Лобби создано! Жду вас (10 сек)..." end
                     local lobbyStartTime = tick()
@@ -320,40 +312,46 @@ local function RunSquad()
     end
 end
 
--- ============ УМНЫЙ СТАРТ ============
-local function SmartStart()
-    if not IsVIP() then
-        if squadStatusLabel then squadStatusLabel.Text = "Захожу на VIP сервер..." end
-        
-        local link = Settings.VIPLink
-        local code = string.match(link, "code=(%w+)") or string.match(link, "privateServerLinkCode=(%w+)")
-        if not code then code = link end
-        
-        local hostName = Settings.SquadPlayers[1]
-        local playersToTp = {}
-        
-        if LocalPlayer.Name == hostName then
-            for i = 1, 4 do
-                local name = Settings.SquadPlayers[i]
-                if name and name ~= "" then
-                    local p = Players:FindFirstChild(name)
-                    if p then table.insert(playersToTp, p) end
-                end
-            end
-        else
-            table.insert(playersToTp, LocalPlayer)
-        end
-        
-        if #playersToTp > 0 then
-            local ok = pcall(function()
-                TeleportService:TeleportToPrivateServer(game.PlaceId, code, playersToTp)
-            end)
-            if not ok then
-                if squadStatusLabel then squadStatusLabel.Text = "Ошибка: нет доступа к VIP" end
-            end
-        end
-    else
-        RunSquad()
+-- ============ VIP ТЕЛЕПОРТ (ЧЕРЕЗ API) ============
+local function JoinVIP()
+    local link = Settings.VIPLink
+    if not link or link == "" then
+        if squadStatusLabel then squadStatusLabel.Text = "Ошибка: Вставь ссылку на VIP!" end
+        return
+    end
+    
+    local code = string.match(link, "code=([%w]+)") or string.match(link, "privateServerLinkCode=([%w]+)")
+    if not code then code = link end
+    
+    if squadStatusLabel then squadStatusLabel.Text = "Получаю доступ к VIP..." end
+    
+    local apiUrl = string.format("https://games.roblox.com/v1/games/%d/servers/Reserved?accessCode=%s", game.PlaceId, code)
+    local response
+    
+    if syn and syn.request then
+        response = syn.request({Url = apiUrl, Method = "GET"})
+    elseif request then
+        response = request({Url = apiUrl, Method = "GET"})
+    end
+    
+    if not response or not response.Body then
+        if squadStatusLabel then squadStatusLabel.Text = "Ошибка: Нет ответа от API." end
+        return
+    end
+    
+    local success, data = pcall(function() return HttpService:JSONDecode(response.Body) end)
+    if not success or not data or not data.jobId then
+        if squadStatusLabel then squadStatusLabel.Text = "Ошибка: Неверный код VIP." end
+        return
+    end
+    
+    if squadStatusLabel then squadStatusLabel.Text = "Телепорт на VIP..." end
+    local tpSuccess, tpErr = pcall(function()
+        TeleportService:TeleportToPlaceInstance(game.PlaceId, data.jobId, LocalPlayer)
+    end)
+    
+    if not tpSuccess then
+        if squadStatusLabel then squadStatusLabel.Text = "Ошибка телепорта: " .. tostring(tpErr) end
     end
 end
 
@@ -455,7 +453,7 @@ local Title = Instance.new("TextLabel", TopBar)
 Title.Size = UDim2.new(1, -100, 1, 0)
 Title.Position = UDim2.new(0, 15, 0, 0)
 Title.BackgroundTransparency = 1
-Title.Text = "Squad Hub | VIP Edition"
+Title.Text = "Squad Hub | Premium"
 Title.TextColor3 = Color3.fromRGB(200, 180, 255)
 Title.Font = Enum.Font.GothamBold
 Title.TextSize = 14
@@ -539,19 +537,19 @@ AutoStartBtn.MouseButton1Click:Connect(function()
 end)
 
 local StartBtn = createBtn(SquadCard, "Запустить Сквад", UDim2.new(0, 220, 0, 125), UDim2.new(0, 200, 0, 32), Color3.fromRGB(90, 60, 220))
-StartBtn.MouseButton1Click:Connect(function() task.spawn(SmartStart) end)
+StartBtn.MouseButton1Click:Connect(function() task.spawn(RunSquad) end)
 
 squadStatusLabel = Instance.new("TextLabel", SquadCard)
 squadStatusLabel.Size = UDim2.new(1, -20, 0, 20)
 squadStatusLabel.Position = UDim2.new(0, 10, 0, 170)
 squadStatusLabel.BackgroundTransparency = 1
-squadStatusLabel.Text = IsVIP() and "На VIP сервере" or "В лобби (не VIP)"
+squadStatusLabel.Text = "Ожидание..."
 squadStatusLabel.TextColor3 = Color3.fromRGB(150, 200, 255)
 squadStatusLabel.Font = Enum.Font.GothamMedium
 squadStatusLabel.TextSize = 12
 squadStatusLabel.TextXAlignment = Enum.TextXAlignment.Left
 
--- 2. КАРТОЧКА VIP
+-- 2. КАРТОЧКА VIP (Прямой телепорт)
 local VIPCard = Instance.new("Frame", Content)
 VIPCard.Size = UDim2.new(1, 0, 0, 90)
 VIPCard.Position = UDim2.new(0, 0, 0, 220)
@@ -563,7 +561,7 @@ local V_Title = Instance.new("TextLabel", VIPCard)
 V_Title.Size = UDim2.new(1, -20, 0, 20)
 V_Title.Position = UDim2.new(0, 10, 0, 5)
 V_Title.BackgroundTransparency = 1
-V_Title.Text = "VIP Сервер (Приватный)"
+V_Title.Text = "VIP Сервер (Прямой вход)"
 V_Title.TextColor3 = Color3.fromRGB(220, 220, 255)
 V_Title.Font = Enum.Font.GothamBold
 V_Title.TextXAlignment = Enum.TextXAlignment.Left
@@ -582,7 +580,7 @@ Instance.new("UICorner", vipBox).CornerRadius = UDim.new(0, 6)
 vipBox.FocusLost:Connect(function() Settings.VIPLink = vipBox.Text saveSettings() end)
 
 local JoinVIPBtn = createBtn(VIPCard, "Зайти", UDim2.new(1, -110, 0, 30), UDim2.new(0, 100, 0, 30), Color3.fromRGB(200, 150, 50))
-JoinVIPBtn.MouseButton1Click:Connect(function() task.spawn(SmartStart) end)
+JoinVIPBtn.MouseButton1Click:Connect(function() task.spawn(JoinVIP) end)
 
 -- 3. КАРТОЧКА МЕХАНИКИ + FPS
 local QoLCard = Instance.new("Frame", Content)
@@ -675,10 +673,9 @@ task.spawn(function()
     end
 end)
 
--- АВТО-СТАРТ ПРИ ЗАГРУЗКЕ
 task.spawn(function()
     task.wait(3) 
-    if Settings.SquadAutoStart then SmartStart() end
+    if Settings.SquadAutoStart then RunSquad() end
 end)
 
 -- ============ ПЕРЕТАСКИВАНИЕ И СВОРАЧИВАНИЕ ============
