@@ -1,5 +1,5 @@
 -- ============================================================
--- Sorcerer TD | Premium Squad Hub + FPS Boost (Host Safe)
+-- Sorcerer TD | Premium Squad Hub + FPS Boost (Fixed Host)
 -- ============================================================
 local SCRIPT_URL = "https://raw.githubusercontent.com/gogokill1999-blip/sorcerer-td/refs/heads/main/farm-15" 
 
@@ -107,33 +107,31 @@ local function RunSquad()
                     end
 
                     if closest then
-                        -- ЗАЩИТА: Проверяем, свободен ли лифт
-                        local canUse = true
-                        local bb = closest:FindFirstChild("Billboard")
-                        local gui = bb and bb:FindFirstChild("BillboardGui")
-                        local lbl = gui and gui:FindFirstChild("PlayerCount")
-                        if lbl and lbl:IsA("TextLabel") then
-                            local curStr = lbl.Text:match("(%d+)%s*/")
-                            if curStr and tonumber(curStr) > 0 then canUse = false end
-                        end
+                        RS.Remotes.Teleporters.ChooseStage:FireServer(closest, stg, "Hellmode", false)
+                        local t0 = tick()
+                        local isMine = false
                         
-                        if canUse then
-                            RS.Remotes.Teleporters.ChooseStage:FireServer(closest, stg, "Hellmode", false)
-                            task.wait(0.8)
+                        -- Ждем до 1.5 сек появления кнопки Start (защита от чужих лобби)
+                        while tick() - t0 < 1.5 do
+                            task.wait(0.1)
                             TM = G:FindFirstChild("Story") and G.Story:FindFirstChild("TeleMenu")
                             if TM and TM.Visible then
-                                -- ЗАЩИТА: Если зашли к чужому, нет кнопки Start
                                 local startBtn = TM:FindFirstChild("Start")
                                 if startBtn and startBtn.Visible then
-                                    created = true
+                                    isMine = true
                                     break
-                                else
-                                    if squadStatusLabel then squadStatusLabel.Text = "Зашел к чужому. Выхожу..." end
-                                    if TM:FindFirstChild("Leave") then click(TM:FindFirstChild("Leave")) end
-                                    if HL and closest then pcall(function() HL:FireServer(closest) end) end
-                                    task.wait(1.5)
                                 end
                             end
+                        end
+                        
+                        if isMine then
+                            created = true
+                            break
+                        elseif TM and TM.Visible then
+                            if squadStatusLabel then squadStatusLabel.Text = "Чужое лобби. Выхожу..." end
+                            if TM:FindFirstChild("Leave") then click(TM:FindFirstChild("Leave")) end
+                            if HL and closest then pcall(function() HL:FireServer(closest) end) end
+                            task.wait(1.5)
                         end
                     end
                 end
@@ -156,31 +154,30 @@ local function RunSquad()
                         end
 
                         if closest then
-                            local canUse = true
-                            local bb = closest:FindFirstChild("Billboard")
-                            local gui = bb and bb:FindFirstChild("BillboardGui")
-                            local lbl = gui and gui:FindFirstChild("PlayerCount")
-                            if lbl and lbl:IsA("TextLabel") then
-                                local curStr = lbl.Text:match("(%d+)%s*/")
-                                if curStr and tonumber(curStr) > 0 then canUse = false end
-                            end
+                            RS.Remotes.Teleporters.ChooseStage:FireServer(closest, stg, "Normal", false)
+                            local t0 = tick()
+                            local isMine = false
                             
-                            if canUse then
-                                RS.Remotes.Teleporters.ChooseStage:FireServer(closest, stg, "Normal", false)
-                                task.wait(0.8)
+                            while tick() - t0 < 1.5 do
+                                task.wait(0.1)
                                 TM = G:FindFirstChild("Story") and G.Story:FindFirstChild("TeleMenu")
                                 if TM and TM.Visible then
                                     local startBtn = TM:FindFirstChild("Start")
                                     if startBtn and startBtn.Visible then
-                                        created = true
+                                        isMine = true
                                         break
-                                    else
-                                        if squadStatusLabel then squadStatusLabel.Text = "Зашел к чужому. Выхожу..." end
-                                        if TM:FindFirstChild("Leave") then click(TM:FindFirstChild("Leave")) end
-                                        if HL and closest then pcall(function() HL:FireServer(closest) end) end
-                                        task.wait(1.5)
                                     end
                                 end
+                            end
+                            
+                            if isMine then
+                                created = true
+                                break
+                            elseif TM and TM.Visible then
+                                if squadStatusLabel then squadStatusLabel.Text = "Чужое лобби. Выхожу..." end
+                                if TM:FindFirstChild("Leave") then click(TM:FindFirstChild("Leave")) end
+                                if HL and closest then pcall(function() HL:FireServer(closest) end) end
+                                task.wait(1.5)
                             end
                         end
                     end
@@ -268,7 +265,7 @@ local function RunSquad()
                     lastHostPos = currentPos
                 end
                 
-                -- ИЗМЕНЕНО: Ждем 3.5 секунды
+                -- Ждем 3.5 секунды
                 if stationaryTime >= 3.5 and tick() - lastAttempt > 8 then
                     local closestElId = nil
                     local minDist = 9999
