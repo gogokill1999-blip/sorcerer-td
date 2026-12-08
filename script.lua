@@ -1,13 +1,6 @@
 -- ============================================================
--- Sorcerer TD | Premium Hub v8.3
+-- Sorcerer TD | Premium Hub v8.3 (Loot Walking Update)
 -- ============================================================
--- [NEW v8.3] Авто-подбор монет из Workspace.PiniataLoot (каждые 2 сек)
--- [NEW v8.2] Авто-выход из АФК-зоны + UI адаптивность под экран
--- [FIX] Вебхук кулдаун 15 сек
--- [FIX] Парсинг EndScreen
--- [FIX] enterPortal: 1 попытка
--- ============================================================
-
 local Players = game:GetService("Players")
 local Workspace = game:GetService("Workspace")
 local UserInputService = game:GetService("UserInputService")
@@ -16,7 +9,6 @@ local TeleportService = game:GetService("TeleportService")
 local HttpService = game:GetService("HttpService")
 local TweenService = game:GetService("TweenService")
 local VirtualUser = game:GetService("VirtualUser")
-local VirtualInputManager = game:GetService("VirtualInputManager")
 local LocalPlayer = Players.LocalPlayer
 
 local SCRIPT_URL = "https://raw.githubusercontent.com/gogokill1999-blip/sorcerer-td/refs/heads/main/script.lua"
@@ -89,9 +81,7 @@ local DefaultSettings = {
     AntiAFK = true, AutoClaim = false,
     WebhookEnabled = false, WebhookURL = "",
     WebhookMatch = true, WebhookPortal = true,
-    AutoUpgrade = false,
-    AutoExitAFK = false,
-    AutoCollectLoot = false,  -- [NEW v8.3]
+    AutoUpgrade = false, AutoExitAFK = false, AutoCollectLoot = false,
 }
 local Settings = {}
 for k, v in pairs(DefaultSettings) do Settings[k] = v end
@@ -169,7 +159,6 @@ end
 
 -- ============ WEBHOOK SYSTEM ============
 local lastWebhookSent = 0
-
 local function buildPayload(title, desc, color)
     local timestamp = "2024-01-01T00:00:00Z"
     pcall(function() timestamp = os.date("!%Y-%m-%dT%H:%M:%SZ") end)
@@ -280,7 +269,6 @@ local function teleportToFullServer(minPlayers, retryCount)
         pcall(function() TeleportService:Teleport(game.PlaceId, LocalPlayer) end)
         return
     end
-
     showToast("Сервер", "Ищу сервер ("..(retryCount+1).."/3) с " .. minPlayers .. "+ игроков...", Color3.fromRGB(200, 150, 50))
     task.spawn(function()
         local jobId, count = getFullServerJobId(minPlayers)
@@ -634,6 +622,7 @@ end
 
 -- ============ [NEW v8.3] LOOT HELPERS ============
 local lootStatus = nil
+local isCollectingLoot = false
 
 local function getLootFolder()
     return Workspace:FindFirstChild("PiniataLoot")
@@ -641,23 +630,53 @@ local function getLootFolder()
         or Workspace:FindFirstChild("PiñataLoot")
 end
 
+-- Обновленная функция с ходьбой пешком
 local function collectAllLoot()
     local folder = getLootFolder()
     if not folder then return 0 end
     local char = LocalPlayer.Character
-    if not char or not char:FindFirstChild("HumanoidRootPart") then return 0 end
+    if not char then return 0 end
+    local hrp = char:FindFirstChild("HumanoidRootPart")
+    local humanoid = char:FindFirstChildOfClass("Humanoid")
+    if not hrp or not humanoid then return 0 end
+
     local count = 0
-    for _, obj in ipairs(folder:GetChildren()) do
-        local part = obj:IsA("BasePart") and obj or obj:FindFirstChildWhichIsA("BasePart", true)
-        if part then
-            local ok = pcall(function()
-                char:PivotTo(CFrame.new(part.Position + Vector3.new(0, 3, 0)))
-            end)
-            if ok then
-                count = count + 1
-                task.wait(0.2)
+    while #folder:GetChildren() > 0 do
+        -- 1. Находим ближайшую монету
+        local closest, minDist = nil, math.huge
+        for _, obj in ipairs(folder:GetChildren()) do
+            local part = obj:IsA("BasePart") and obj or obj:FindFirstChildWhichIsA("BasePart", true)
+            if part then
+                local d = (part.Position - hrp.Position).Magnitude
+                if d < minDist then
+                    minDist = d
+                    closest = part
+                end
             end
         end
+
+        if not closest then break end
+
+        -- 2. Идём к ней пешком
+        humanoid:MoveTo(closest.Position)
+        
+        -- Ждем, пока дойдем или пока монета исчезнет
+        local t0 = tick()
+        while tick() - t0 < 5 do -- максимум 5 секунд на одну монету
+            task.wait(0.1)
+            if not closest:IsDescendantOf(folder) then
+                count = count + 1
+                break
+            end
+            if (closest.Position - hrp.Position).Magnitude < 3 then
+                task.wait(0.2)
+                if not closest:IsDescendantOf(folder) then
+                    count = count + 1
+                end
+                break
+            end
+        end
+        task.wait(0.1)
     end
     return count
 end
@@ -747,9 +766,12 @@ local collectNowBtn = createBtn(lootCard, "Собрать сейчас", UDim2.n
 collectNowBtn.BackgroundColor3 = Color3.fromRGB(200, 150, 50)
 collectNowBtn.MouseButton1Click:Connect(function()
     task.spawn(function()
+        if isCollectingLoot then return end
+        isCollectingLoot = true
         local n = collectAllLoot()
         if lootStatus then lootStatus.Text = n > 0 and ("Собрано: " .. n) or "Монет нет" end
         showToast("Монеты", n > 0 and ("Собрано: " .. n) or "В PiniataLoot пусто", n > 0 and Color3.fromRGB(100, 255, 100) or Color3.fromRGB(255, 150, 50))
+        isCollectingLoot = false
     end)
 end)
 
@@ -1539,13 +1561,15 @@ end)
 task.spawn(function()
     while task.wait(2) do
         pcall(function()
-            if Settings.AutoCollectLoot then
+            if Settings.AutoCollectLoot and not isCollectingLoot then
                 local folder = getLootFolder()
                 if folder and #folder:GetChildren() > 0 then
+                    isCollectingLoot = true
                     local n = collectAllLoot()
                     if n > 0 and lootStatus then
                         lootStatus.Text = "Авто-собрано: " .. n
                     end
+                    isCollectingLoot = false
                 end
             end
         end)
