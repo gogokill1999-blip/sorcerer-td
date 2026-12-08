@@ -1,5 +1,5 @@
 -- ============================================================
--- Sorcerer TD | Premium Squad Hub (Position Sync)
+-- Sorcerer TD | Premium Squad Hub (Idle Sync)
 -- ============================================================
 local SCRIPT_URL = "https://raw.githubusercontent.com/gogokill1999-blip/sorcerer-td/refs/heads/main/farm-15" 
 
@@ -153,75 +153,94 @@ local function RunSquad()
     else
         -- ================= УЧАСТНИК =================
         if squadStatusLabel then squadStatusLabel.Text = "Жду Хоста..." end
+        local lastHostPos = Vector3.new(0,0,0)
+        local stationaryTime = 0
+        local lastAttempt = 0
+
         while isSquadRunning do
             task.wait(0.5)
             local host = Players:FindFirstChild(hostName)
             
             if host and host.Character and host.Character:FindFirstChild("HumanoidRootPart") then
-                local hostPos = host.Character.HumanoidRootPart.Position
+                local currentPos = host.Character.HumanoidRootPart.Position
                 
-                -- Проверяем, стоит ли Хост на каком-то из лифтов
-                local targetId = nil
-                for i = 1, 3 do
-                    if (hostPos - El[i][2]).Magnitude < 15 then
-                        targetId = i
-                        break
-                    end
+                -- 1. Проверяем, не двигается ли Хост
+                if (currentPos - lastHostPos).Magnitude < 2 then
+                    stationaryTime = stationaryTime + 0.5
+                else
+                    stationaryTime = 0
+                    lastHostPos = currentPos
                 end
                 
-                if targetId then
-                    if squadStatusLabel then squadStatusLabel.Text = "Хост на лифте "..targetId.."! Лечу..." end
+                -- 2. Если Хост стоит на месте 5+ секунд и кулдаун прошел
+                if stationaryTime >= 5 and tick() - lastAttempt > 8 then
                     
-                    -- Телепортируемся к лифту
-                    tp(El[targetId][1]) task.wait(0.2) tp(El[targetId][2]) task.wait(0.5)
-                    
-                    -- Ищем сам объект лифта
-                    local myHrp = LocalPlayer.Character and LocalPlayer.Character:FindFirstChild("HumanoidRootPart")
-                    local closestTP, minDist = nil, 50
-                    if myHrp then
-                        for _, v in ipairs(Workspace:GetDescendants()) do
-                            if v.Name:match("Teleporter") and v:FindFirstChildWhichIsA("BasePart") then
-                                local d = (v:FindFirstChildWhichIsA("BasePart").Position - myHrp.Position).Magnitude
-                                if d < minDist then minDist = d closestTP = v end
-                            end
+                    -- Ищем ближайший лифт к Хосту
+                    local closestElId = nil
+                    local minDist = 9999
+                    for i = 1, 3 do
+                        local dist = (El[i][2] - currentPos).Magnitude
+                        if dist < minDist then
+                            minDist = dist
+                            closestElId = i
                         end
                     end
                     
-                    if closestTP then
-                        -- Пытаемся зайти во все стейджи этого лифта (от макс к мин)
-                        local startStg = (targetId - 1) * 5 + 1
-                        local endStg = targetId * 5
-                        local success = false
+                    -- 3. Проверяем, стоит ли Хост на лифте (радиус 30)
+                    if closestElId and minDist <= 30 then
+                        if squadStatusLabel then squadStatusLabel.Text = "Хост у лифта "..closestElId.."! Лечу..." end
                         
-                        for stg = endStg, startStg, -1 do
-                            -- Пробуем Hell, потом Normal
-                            RS.Remotes.Teleporters.ChooseStage:FireServer(closestTP, stg, "Hellmode", false)
-                            task.wait(0.2)
-                            local TM = G:FindFirstChild("Story") and G.Story:FindFirstChild("TeleMenu")
+                        -- Телепортируемся к этому лифту
+                        tp(El[closestElId][1]) task.wait(0.2) tp(El[closestElId][2]) task.wait(0.5)
+                        
+                        -- Ищем сам объект лифта
+                        local myHrp = LocalPlayer.Character and LocalPlayer.Character:FindFirstChild("HumanoidRootPart")
+                        local closestTP, distToTP = nil, 50
+                        if myHrp then
+                            for _, v in ipairs(Workspace:GetDescendants()) do
+                                if v.Name:match("Teleporter") and v:FindFirstChildWhichIsA("BasePart") then
+                                    local d = (v:FindFirstChildWhichIsA("BasePart").Position - myHrp.Position).Magnitude
+                                    if d < distToTP then distToTP = d closestTP = v end
+                                end
+                            end
+                        end
+                        
+                        -- Пытаемся зайти во все стейджи этого лифта
+                        if closestTP then
+                            local startStg = (closestElId - 1) * 5 + 1
+                            local endStg = closestElId * 5
+                            local success = false
                             
-                            if not (TM and TM.Visible) then
-                                RS.Remotes.Teleporters.ChooseStage:FireServer(closestTP, stg, "Normal", false)
+                            for stg = endStg, startStg, -1 do
+                                RS.Remotes.Teleporters.ChooseStage:FireServer(closestTP, stg, "Hellmode", false)
                                 task.wait(0.2)
-                                TM = G:FindFirstChild("Story") and G.Story:FindFirstChild("TeleMenu")
+                                local TM = G:FindFirstChild("Story") and G.Story:FindFirstChild("TeleMenu")
+                                
+                                if not (TM and TM.Visible) then
+                                    RS.Remotes.Teleporters.ChooseStage:FireServer(closestTP, stg, "Normal", false)
+                                    task.wait(0.2)
+                                    TM = G:FindFirstChild("Story") and G.Story:FindFirstChild("TeleMenu")
+                                end
+                                
+                                if TM and TM.Visible then
+                                    success = true
+                                    break
+                                end
                             end
                             
-                            if TM and TM.Visible then
-                                success = true
+                            if success then
+                                if squadStatusLabel then squadStatusLabel.Text = "Успешно зашел!" end
+                                local TM = G:FindFirstChild("Story") and G.Story:FindFirstChild("TeleMenu")
+                                while TM and TM.Visible and isSquadRunning do
+                                    task.wait(1)
+                                end
                                 break
+                            else
+                                if squadStatusLabel then squadStatusLabel.Text = "Мест нет. Жду..." end
                             end
                         end
-                        
-                        if success then
-                            if squadStatusLabel then squadStatusLabel.Text = "Успешно зашел в лобби!" end
-                            -- Ждем, пока Хост нажмет Старт (меню закроется)
-                            local TM = G:FindFirstChild("Story") and G.Story:FindFirstChild("TeleMenu")
-                            while TM and TM.Visible and isSquadRunning do
-                                task.wait(1)
-                            end
-                            break
-                        else
-                            if squadStatusLabel then squadStatusLabel.Text = "Не удалось (мест нет)." end
-                        end
+                        lastAttempt = tick() -- Кулдаун на следующую попытку
+                        stationaryTime = 0
                     end
                 end
             end
