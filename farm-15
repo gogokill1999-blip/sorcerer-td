@@ -1,5 +1,5 @@
 -- ============================================================
--- Sorcerer TD | Premium Squad Hub (Idle Sync)
+-- Sorcerer TD | Premium Squad Hub + FPS Boost (Smart Host)
 -- ============================================================
 local SCRIPT_URL = "https://raw.githubusercontent.com/gogokill1999-blip/sorcerer-td/refs/heads/main/farm-15" 
 
@@ -15,6 +15,7 @@ local ReplicatedStorage = game:GetService("ReplicatedStorage")
 local UserInputService = game:GetService("UserInputService")
 local HttpService = game:GetService("HttpService")
 local TweenService = game:GetService("TweenService")
+local Lighting = game:GetService("Lighting")
 local VirtualUser = game:GetService("VirtualUser")
 local LocalPlayer = Players.LocalPlayer
 local G = LocalPlayer:WaitForChild("PlayerGui")
@@ -25,7 +26,8 @@ local SETTINGS_FILE = "SorcererSquad_" .. LocalPlayer.UserId .. ".json"
 local DefaultSettings = {
     SquadPlayers = {LocalPlayer.Name, "", "", ""},
     SquadAutoStart = false,
-    AutoLeaveState = false, AutoPlayState = false, AntiAFK = true
+    AutoLeaveState = false, AutoPlayState = false, AntiAFK = true,
+    FPSBoost = false, HidePlayers = false
 }
 local Settings = {}
 for k, v in pairs(DefaultSettings) do Settings[k] = v end
@@ -81,13 +83,13 @@ local function RunSquad()
             end
             
             if allHere then
-                task.wait(5)
+                task.wait(3)
                 if not isSquadRunning then return end
                 
                 if squadStatusLabel then squadStatusLabel.Text = "Создаю лобби..." end
                 local created, TM = false, nil
                 
-                -- Ищем лобби (Hell, потом Normal)
+                -- Поиск лобби (Hell, потом Normal)
                 for stg = 15, 1, -1 do
                     local id = (stg >= 11) and 3 or ((stg >= 6) and 2 or 1)
                     tp(El[id][1]) task.wait(0.2) tp(El[id][2]) task.wait(0.4)
@@ -136,13 +138,79 @@ local function RunSquad()
                     end
                 end
 
+                -- Если лобби создалось
                 if created and TM then
-                    if squadStatusLabel then squadStatusLabel.Text = "Лобби создано! Жду вас (15 сек)..." end
-                    task.wait(15) -- Ждем участников
+                    local startBtn = TM:FindFirstChild("Start")
+                    local leaveBtn = TM:FindFirstChild("Leave")
                     
-                    if squadStatusLabel then squadStatusLabel.Text = "Нажимаю Старт!" end
-                    local StartBtn = TM:FindFirstChild("Start")
-                    if StartBtn then click(StartBtn) end
+                    -- Защита 1: Если открылось меню, но кнопки Start нет (баг или лобби занято)
+                    if not startBtn or not startBtn.Visible then
+                        if squadStatusLabel then squadStatusLabel.Text = "Баг лобби (нет Start). Выхожу..." end
+                        if leaveBtn then click(leaveBtn) end
+                        task.wait(2)
+                        isSquadRunning = false
+                        return
+                    end
+
+                    if squadStatusLabel then squadStatusLabel.Text = "Лобби создано! Жду вас (10 сек)..." end
+                    local lobbyStartTime = tick()
+                    
+                    -- Умное ожидание
+                    while isSquadRunning do
+                        task.wait(0.5)
+                        
+                        local currentTM = G:FindFirstChild("Story") and G.Story:FindFirstChild("TeleMenu")
+                        if not currentTM or not currentTM.Visible then break end
+                        
+                        local currentStart = currentTM:FindFirstChild("Start")
+                        local currentLeave = currentTM:FindFirstChild("Leave")
+                        
+                        -- Защита 2: Вдруг кнопка Start исчезла на ходу
+                        if not currentStart or not currentStart.Visible then
+                            if squadStatusLabel then squadStatusLabel.Text = "Баг лобби. Выхожу..." end
+                            if currentLeave then click(currentLeave) end
+                            task.wait(2)
+                            break
+                        end
+                        
+                        -- Проверяем, все ли участники рядом (в 10 стадах)
+                        local allGathered = true
+                        local hostHrp = LocalPlayer.Character and LocalPlayer.Character:FindFirstChild("HumanoidRootPart")
+                        
+                        if hostHrp then
+                            for _, name in ipairs(allNames) do
+                                if name ~= LocalPlayer.Name then
+                                    local p = Players:FindFirstChild(name)
+                                    if p and p.Character and p.Character:FindFirstChild("HumanoidRootPart") then
+                                        if (p.Character.HumanoidRootPart.Position - hostHrp.Position).Magnitude > 10 then
+                                            allGathered = false
+                                            break
+                                        end
+                                    else
+                                        allGathered = false
+                                        break
+                                    end
+                                end
+                            end
+                        else
+                            allGathered = false
+                        end
+                        
+                        -- Если все рядом -> Жмем Старт
+                        if allGathered and hostHrp then
+                            if squadStatusLabel then squadStatusLabel.Text = "Все на месте! Старт!" end
+                            click(currentStart)
+                            break
+                        end
+                        
+                        -- Защита 3: Если прошло 10 секунд, а никого нет -> Жмем Лив
+                        if tick() - lobbyStartTime > 10 then
+                            if squadStatusLabel then squadStatusLabel.Text = "Никто не пришел за 10 сек. Выхожу..." end
+                            if currentLeave then click(currentLeave) end
+                            task.wait(2)
+                            break
+                        end
+                    end
                 else
                     if squadStatusLabel then squadStatusLabel.Text = "Ошибка создания лобби." end
                 end
@@ -164,7 +232,6 @@ local function RunSquad()
             if host and host.Character and host.Character:FindFirstChild("HumanoidRootPart") then
                 local currentPos = host.Character.HumanoidRootPart.Position
                 
-                -- 1. Проверяем, не двигается ли Хост
                 if (currentPos - lastHostPos).Magnitude < 2 then
                     stationaryTime = stationaryTime + 0.5
                 else
@@ -172,28 +239,19 @@ local function RunSquad()
                     lastHostPos = currentPos
                 end
                 
-                -- 2. Если Хост стоит на месте 5+ секунд и кулдаун прошел
-                if stationaryTime >= 5 and tick() - lastAttempt > 8 then
-                    
-                    -- Ищем ближайший лифт к Хосту
+                if stationaryTime >= 2 and tick() - lastAttempt > 8 then
                     local closestElId = nil
                     local minDist = 9999
                     for i = 1, 3 do
                         local dist = (El[i][2] - currentPos).Magnitude
-                        if dist < minDist then
-                            minDist = dist
-                            closestElId = i
-                        end
+                        if dist < minDist then minDist = dist closestElId = i end
                     end
                     
-                    -- 3. Проверяем, стоит ли Хост на лифте (радиус 30)
                     if closestElId and minDist <= 30 then
                         if squadStatusLabel then squadStatusLabel.Text = "Хост у лифта "..closestElId.."! Лечу..." end
                         
-                        -- Телепортируемся к этому лифту
                         tp(El[closestElId][1]) task.wait(0.2) tp(El[closestElId][2]) task.wait(0.5)
                         
-                        -- Ищем сам объект лифта
                         local myHrp = LocalPlayer.Character and LocalPlayer.Character:FindFirstChild("HumanoidRootPart")
                         local closestTP, distToTP = nil, 50
                         if myHrp then
@@ -205,7 +263,6 @@ local function RunSquad()
                             end
                         end
                         
-                        -- Пытаемся зайти во все стейджи этого лифта
                         if closestTP then
                             local startStg = (closestElId - 1) * 5 + 1
                             local endStg = closestElId * 5
@@ -215,37 +272,72 @@ local function RunSquad()
                                 RS.Remotes.Teleporters.ChooseStage:FireServer(closestTP, stg, "Hellmode", false)
                                 task.wait(0.2)
                                 local TM = G:FindFirstChild("Story") and G.Story:FindFirstChild("TeleMenu")
-                                
                                 if not (TM and TM.Visible) then
                                     RS.Remotes.Teleporters.ChooseStage:FireServer(closestTP, stg, "Normal", false)
                                     task.wait(0.2)
                                     TM = G:FindFirstChild("Story") and G.Story:FindFirstChild("TeleMenu")
                                 end
-                                
-                                if TM and TM.Visible then
-                                    success = true
-                                    break
-                                end
+                                if TM and TM.Visible then success = true break end
                             end
                             
                             if success then
                                 if squadStatusLabel then squadStatusLabel.Text = "Успешно зашел!" end
                                 local TM = G:FindFirstChild("Story") and G.Story:FindFirstChild("TeleMenu")
-                                while TM and TM.Visible and isSquadRunning do
-                                    task.wait(1)
-                                end
+                                while TM and TM.Visible and isSquadRunning do task.wait(1) end
                                 break
                             else
                                 if squadStatusLabel then squadStatusLabel.Text = "Мест нет. Жду..." end
                             end
                         end
-                        lastAttempt = tick() -- Кулдаун на следующую попытку
+                        lastAttempt = tick() 
                         stationaryTime = 0
                     end
                 end
             end
         end
     end
+end
+
+-- ============ FPS BOOST ============
+local originalSettings = {}
+local function EnableFPSBoost()
+    originalSettings.Lighting = {}
+    for _, v in ipairs(Lighting:GetChildren()) do
+        table.insert(originalSettings.Lighting, v)
+        v.Parent = nil
+    end
+    originalSettings.GlobalShadows = Lighting.GlobalShadows
+    Lighting.GlobalShadows = false
+    
+    task.spawn(function()
+        for _, v in ipairs(Workspace:GetDescendants()) do
+            if v:IsA("ParticleEmitter") or v:IsA("Smoke") or v:IsA("Fire") or v:IsA("Sparkles") then
+                v.Enabled = false
+            elseif v:IsA("Decal") or v:IsA("Texture") then
+                v.Transparency = 1
+            elseif v:IsA("BasePart") and v.Material ~= Enum.Material.SmoothPlastic then
+                v.Material = Enum.Material.SmoothPlastic
+            end
+        end
+    end)
+    
+    for _, p in ipairs(Players:GetPlayers()) do
+        if p.Character then
+            for _, v in ipairs(p.Character:GetDescendants()) do
+                if v:IsA("ParticleEmitter") or v:IsA("Trail") or v:IsA("Accessory") then
+                    v:Destroy()
+                end
+            end
+        end
+    end
+end
+
+local function DisableFPSBoost()
+    if originalSettings.Lighting then
+        for _, v in ipairs(originalSettings.Lighting) do v.Parent = Lighting end
+        originalSettings.Lighting = nil
+    end
+    Lighting.GlobalShadows = originalSettings.GlobalShadows or true
 end
 
 -- ============ КРАСИВОЕ UI ============
@@ -255,8 +347,8 @@ ScreenGui.ResetOnSpawn = false
 ScreenGui.Parent = G
 
 local MainFrame = Instance.new("Frame")
-MainFrame.Size = UDim2.new(0, 460, 0, 370)
-MainFrame.Position = UDim2.new(0.5, -230, 0.5, -185)
+MainFrame.Size = UDim2.new(0, 460, 0, 460)
+MainFrame.Position = UDim2.new(0.5, -230, 0.5, -230)
 MainFrame.BackgroundColor3 = Color3.fromRGB(15, 15, 22)
 MainFrame.Active = true
 MainFrame.Parent = ScreenGui
@@ -344,13 +436,8 @@ local function createBtn(parent, text, pos, size, color)
     b.Font = Enum.Font.GothamBold
     b.TextSize = 12
     Instance.new("UICorner", b).CornerRadius = UDim.new(0, 6)
-    
-    b.MouseEnter:Connect(function() 
-        TweenService:Create(b, TweenInfo.new(0.2), {BackgroundTransparency = 0.2}):Play() 
-    end)
-    b.MouseLeave:Connect(function() 
-        TweenService:Create(b, TweenInfo.new(0.2), {BackgroundTransparency = 0}):Play() 
-    end)
+    b.MouseEnter:Connect(function() TweenService:Create(b, TweenInfo.new(0.2), {BackgroundTransparency = 0.2}):Play() end)
+    b.MouseLeave:Connect(function() TweenService:Create(b, TweenInfo.new(0.2), {BackgroundTransparency = 0}):Play() end)
     return b
 end
 
@@ -376,7 +463,7 @@ squadStatusLabel.TextSize = 12
 squadStatusLabel.TextXAlignment = Enum.TextXAlignment.Left
 
 local QoLCard = Instance.new("Frame", Content)
-QoLCard.Size = UDim2.new(1, 0, 0, 100)
+QoLCard.Size = UDim2.new(1, 0, 0, 190)
 QoLCard.Position = UDim2.new(0, 0, 0, 220)
 QoLCard.BackgroundColor3 = Color3.fromRGB(25, 25, 35)
 QoLCard.BorderSizePixel = 0
@@ -387,12 +474,21 @@ local QC_Title = Instance.new("TextLabel", QoLCard)
 QC_Title.Size = UDim2.new(1, -20, 0, 25)
 QC_Title.Position = UDim2.new(0, 10, 0, 5)
 QC_Title.BackgroundTransparency = 1
-QC_Title.Text = "Механики"
+QC_Title.Text = "Механики и FPS Boost"
 QC_Title.TextColor3 = Color3.fromRGB(220, 220, 255)
 QC_Title.Font = Enum.Font.GothamBold
 QC_Title.TextXAlignment = Enum.TextXAlignment.Left
 
-local AutoLeaveBtn = createBtn(QoLCard, "Авто-Выход: "..(Settings.AutoLeaveState and "ВКЛ" or "ВЫКЛ"), UDim2.new(0, 10, 0, 40), UDim2.new(0, 130, 0, 28), Settings.AutoLeaveState and Color3.fromRGB(50, 200, 100) or Color3.fromRGB(60, 60, 80))
+local FPSBtn = createBtn(QoLCard, "FPS Boost: "..(Settings.FPSBoost and "ВКЛ" or "ВЫКЛ"), UDim2.new(0, 10, 0, 40), UDim2.new(0, 130, 0, 28), Settings.FPSBoost and Color3.fromRGB(50, 200, 100) or Color3.fromRGB(60, 60, 80))
+FPSBtn.MouseButton1Click:Connect(function()
+    Settings.FPSBoost = not Settings.FPSBoost
+    FPSBtn.Text = "FPS Boost: "..(Settings.FPSBoost and "ВКЛ" or "ВЫКЛ")
+    FPSBtn.BackgroundColor3 = Settings.FPSBoost and Color3.fromRGB(50, 200, 100) or Color3.fromRGB(60, 60, 80)
+    if Settings.FPSBoost then EnableFPSBoost() else DisableFPSBoost() end
+    saveSettings()
+end)
+
+local AutoLeaveBtn = createBtn(QoLCard, "Авто-Выход: "..(Settings.AutoLeaveState and "ВКЛ" or "ВЫКЛ"), UDim2.new(0, 150, 0, 40), UDim2.new(0, 130, 0, 28), Settings.AutoLeaveState and Color3.fromRGB(50, 200, 100) or Color3.fromRGB(60, 60, 80))
 AutoLeaveBtn.MouseButton1Click:Connect(function()
     Settings.AutoLeaveState = not Settings.AutoLeaveState
     AutoLeaveBtn.Text = "Авто-Выход: "..(Settings.AutoLeaveState and "ВКЛ" or "ВЫКЛ")
@@ -400,7 +496,7 @@ AutoLeaveBtn.MouseButton1Click:Connect(function()
     saveSettings()
 end)
 
-local AutoPlayBtn = createBtn(QoLCard, "Авто-Плей: "..(Settings.AutoPlayState and "ВКЛ" or "ВЫКЛ"), UDim2.new(0, 150, 0, 40), UDim2.new(0, 130, 0, 28), Settings.AutoPlayState and Color3.fromRGB(50, 200, 100) or Color3.fromRGB(60, 60, 80))
+local AutoPlayBtn = createBtn(QoLCard, "Авто-Плей: "..(Settings.AutoPlayState and "ВКЛ" or "ВЫКЛ"), UDim2.new(0, 290, 0, 40), UDim2.new(0, 130, 0, 28), Settings.AutoPlayState and Color3.fromRGB(50, 200, 100) or Color3.fromRGB(60, 60, 80))
 AutoPlayBtn.MouseButton1Click:Connect(function()
     Settings.AutoPlayState = not Settings.AutoPlayState
     AutoPlayBtn.Text = "Авто-Плей: "..(Settings.AutoPlayState and "ВКЛ" or "ВЫКЛ")
@@ -408,7 +504,7 @@ AutoPlayBtn.MouseButton1Click:Connect(function()
     saveSettings()
 end)
 
-local AntiAFKBtn = createBtn(QoLCard, "Anti-AFK: "..(Settings.AntiAFK and "ВКЛ" or "ВЫКЛ"), UDim2.new(0, 290, 0, 40), UDim2.new(0, 130, 0, 28), Settings.AntiAFK and Color3.fromRGB(50, 200, 100) or Color3.fromRGB(60, 60, 80))
+local AntiAFKBtn = createBtn(QoLCard, "Anti-AFK: "..(Settings.AntiAFK and "ВКЛ" or "ВЫКЛ"), UDim2.new(0, 10, 0, 80), UDim2.new(0, 130, 0, 28), Settings.AntiAFK and Color3.fromRGB(50, 200, 100) or Color3.fromRGB(60, 60, 80))
 AntiAFKBtn.MouseButton1Click:Connect(function()
     Settings.AntiAFK = not Settings.AntiAFK
     AntiAFKBtn.Text = "Anti-AFK: "..(Settings.AntiAFK and "ВКЛ" or "ВЫКЛ")
@@ -416,11 +512,20 @@ AntiAFKBtn.MouseButton1Click:Connect(function()
     saveSettings()
 end)
 
+if Settings.FPSBoost then task.spawn(EnableFPSBoost) end
+
 -- ============ ФОНОВЫЕ ПРОЦЕССЫ ============
 LocalPlayer.Idled:Connect(function()
     if Settings.AntiAFK then
         VirtualUser:CaptureController()
         VirtualUser:ClickButton2(Vector2.new())
+    end
+end)
+
+LocalPlayer.CharacterAdded:Connect(function()
+    if Settings.FPSBoost then
+        task.wait(2)
+        EnableFPSBoost()
     end
 end)
 
