@@ -1,5 +1,5 @@
 -- ============================================================
--- Sorcerer TD | Premium Squad Hub + FPS Boost (Fixed Host)
+-- Sorcerer TD | Premium Squad Hub (FPS Ultra Edition)
 -- ============================================================
 local SCRIPT_URL = "https://raw.githubusercontent.com/gogokill1999-blip/sorcerer-td/refs/heads/main/farm-15" 
 
@@ -111,16 +111,12 @@ local function RunSquad()
                         local t0 = tick()
                         local isMine = false
                         
-                        -- Ждем до 1.5 сек появления кнопки Start (защита от чужих лобби)
                         while tick() - t0 < 1.5 do
                             task.wait(0.1)
                             TM = G:FindFirstChild("Story") and G.Story:FindFirstChild("TeleMenu")
                             if TM and TM.Visible then
                                 local startBtn = TM:FindFirstChild("Start")
-                                if startBtn and startBtn.Visible then
-                                    isMine = true
-                                    break
-                                end
+                                if startBtn and startBtn.Visible then isMine = true break end
                             end
                         end
                         
@@ -163,10 +159,7 @@ local function RunSquad()
                                 TM = G:FindFirstChild("Story") and G.Story:FindFirstChild("TeleMenu")
                                 if TM and TM.Visible then
                                     local startBtn = TM:FindFirstChild("Start")
-                                    if startBtn and startBtn.Visible then
-                                        isMine = true
-                                        break
-                                    end
+                                    if startBtn and startBtn.Visible then isMine = true break end
                                 end
                             end
                             
@@ -211,12 +204,10 @@ local function RunSquad()
                                     local p = Players:FindFirstChild(name)
                                     if p and p.Character and p.Character:FindFirstChild("HumanoidRootPart") then
                                         if (p.Character.HumanoidRootPart.Position - hostHrp.Position).Magnitude > 10 then
-                                            allGathered = false
-                                            break
+                                            allGathered = false break
                                         end
                                     else
-                                        allGathered = false
-                                        break
+                                        allGathered = false break
                                     end
                                 end
                             end
@@ -252,21 +243,21 @@ local function RunSquad()
         local lastAttempt = 0
 
         while isSquadRunning do
-            task.wait(0.5)
+            task.wait(0.25) -- Фиксация каждые 0.25 секунды
             local host = Players:FindFirstChild(hostName)
             
             if host and host.Character and host.Character:FindFirstChild("HumanoidRootPart") then
                 local currentPos = host.Character.HumanoidRootPart.Position
                 
                 if (currentPos - lastHostPos).Magnitude < 2 then
-                    stationaryTime = stationaryTime + 0.5
+                    stationaryTime = stationaryTime + 0.25
                 else
                     stationaryTime = 0
                     lastHostPos = currentPos
                 end
                 
-                -- Ждем 3.5 секунды
-                if stationaryTime >= 3.5 and tick() - lastAttempt > 8 then
+                -- Ждем 5 секунд
+                if stationaryTime >= 5 and tick() - lastAttempt > 8 then
                     local closestElId = nil
                     local minDist = 9999
                     for i = 1, 3 do
@@ -325,46 +316,85 @@ local function RunSquad()
     end
 end
 
--- ============ FPS BOOST ============
+-- ============ MEGA FPS BOOST ============
 local originalSettings = {}
+local fpsConnection = nil
+
+local function stripObject(v)
+    if v:IsA("BasePart") then
+        v.CastShadow = false
+        if v.Material ~= Enum.Material.SmoothPlastic then
+            v.Material = Enum.Material.SmoothPlastic
+        end
+    elseif v:IsA("ParticleEmitter") or v:IsA("Smoke") or v:IsA("Fire") or v:IsA("Sparkles") or v:IsA("Highlight") then
+        v.Enabled = false
+    elseif v:IsA("Beam") or v:IsA("Trail") then
+        pcall(function() v:Destroy() end)
+    elseif v:IsA("Decal") or v:IsA("Texture") then
+        v.Transparency = 1
+    elseif v:IsA("Accessory") or v:IsA("Hat") then
+        pcall(function() v:Destroy() end)
+    end
+end
+
 local function EnableFPSBoost()
+    -- 1. Свет и эффекты
     originalSettings.Lighting = {}
     for _, v in ipairs(Lighting:GetChildren()) do
-        table.insert(originalSettings.Lighting, v)
-        v.Parent = nil
+        if v:IsA("Sky") or v:IsA("Atmosphere") or v:IsA("PostEffect") then
+            table.insert(originalSettings.Lighting, v)
+            v.Parent = nil
+        end
     end
     originalSettings.GlobalShadows = Lighting.GlobalShadows
     Lighting.GlobalShadows = false
+    Lighting.FogEnd = 100000
     
+    -- 2. Вода (Terrain)
+    local terrain = Workspace:FindFirstChildOfClass("Terrain")
+    if terrain then
+        originalSettings.WaterWaveSize = terrain.WaterWaveSize
+        originalSettings.WaterWaveSpeed = terrain.WaterWaveSpeed
+        originalSettings.WaterTransparency = terrain.WaterTransparency
+        terrain.WaterWaveSize = 0
+        terrain.WaterWaveSpeed = 0
+        terrain.WaterTransparency = 1
+    end
+
+    -- 3. Очистка всего, что есть сейчас
     task.spawn(function()
-        for _, v in ipairs(Workspace:GetDescendants()) do
-            if v:IsA("ParticleEmitter") or v:IsA("Smoke") or v:IsA("Fire") or v:IsA("Sparkles") then
-                v.Enabled = false
-            elseif v:IsA("Decal") or v:IsA("Texture") then
-                v.Transparency = 1
-            elseif v:IsA("BasePart") and v.Material ~= Enum.Material.SmoothPlastic then
-                v.Material = Enum.Material.SmoothPlastic
+        for _, v in ipairs(Workspace:GetDescendants()) do stripObject(v) end
+        for _, p in ipairs(Players:GetPlayers()) do
+            if p.Character then
+                for _, v in ipairs(p.Character:GetDescendants()) do stripObject(v) end
             end
         end
     end)
     
-    for _, p in ipairs(Players:GetPlayers()) do
-        if p.Character then
-            for _, v in ipairs(p.Character:GetDescendants()) do
-                if v:IsA("ParticleEmitter") or v:IsA("Trail") or v:IsA("Accessory") then
-                    v:Destroy()
-                end
-            end
+    -- 4. Автоматическая очистка НОВЫХ объектов (враги, башни, эффекты)
+    if fpsConnection then fpsConnection:Disconnect() end
+    fpsConnection = Workspace.DescendantAdded:Connect(function(v)
+        if Settings.FPSBoost then
+            task.defer(function() pcall(stripObject, v) end)
         end
-    end
+    end)
 end
 
 local function DisableFPSBoost()
+    if fpsConnection then fpsConnection:Disconnect() fpsConnection = nil end
     if originalSettings.Lighting then
-        for _, v in ipairs(originalSettings.Lighting) do v.Parent = Lighting end
+        for _, v in ipairs(originalSettings.Lighting) do if v then v.Parent = Lighting end end
         originalSettings.Lighting = nil
     end
-    Lighting.GlobalShadows = originalSettings.GlobalShadows or true
+    if originalSettings.GlobalShadows ~= nil then Lighting.GlobalShadows = originalSettings.GlobalShadows end
+    if originalSettings.WaterWaveSize then
+        local terrain = Workspace:FindFirstChildOfClass("Terrain")
+        if terrain then
+            terrain.WaterWaveSize = originalSettings.WaterWaveSize
+            terrain.WaterWaveSpeed = originalSettings.WaterWaveSpeed
+            terrain.WaterTransparency = originalSettings.WaterTransparency
+        end
+    end
 end
 
 -- ============ КРАСИВОЕ UI ============
