@@ -1,7 +1,7 @@
 -- ============================================================
--- Sorcerer TD | Premium Squad Hub (Auto-Run + UI Update)
+-- Sorcerer TD | Premium Squad Hub (Position Sync)
 -- ============================================================
-local SCRIPT_URL = "https://raw.githubusercontent.com/gogokill1999-blip/sorcerer-td/refs/heads/main/farm-15" -- ЗАМЕНИ НА СВОЮ ССЫЛКУ
+local SCRIPT_URL = "https://raw.githubusercontent.com/gogokill1999-blip/sorcerer-td/refs/heads/main/farm-15" 
 
 pcall(function()
     if queue_on_teleport then
@@ -72,10 +72,8 @@ local function RunSquad()
     end
 
     if LocalPlayer.Name == hostName then
-        -- ВЛАДЕЛЕЦ
+        -- ================= ХОСТ =================
         if squadStatusLabel then squadStatusLabel.Text = "Жду сквад..." end
-        LocalPlayer:SetAttribute("SquadReady", false)
-        
         while isSquadRunning do
             local allHere = true
             for _, name in ipairs(allNames) do
@@ -87,13 +85,12 @@ local function RunSquad()
                 if not isSquadRunning then return end
                 
                 if squadStatusLabel then squadStatusLabel.Text = "Создаю лобби..." end
+                local created, TM = false, nil
                 
-                local created, TM, finalStg, finalMode = false, nil, 1, "Normal"
-                
-                -- Поиск лобби
+                -- Ищем лобби (Hell, потом Normal)
                 for stg = 15, 1, -1 do
                     local id = (stg >= 11) and 3 or ((stg >= 6) and 2 or 1)
-                    tp(El[id][1]) task.wait(0.3) tp(El[id][2]) task.wait(0.5)
+                    tp(El[id][1]) task.wait(0.2) tp(El[id][2]) task.wait(0.4)
                     
                     local hrp = LocalPlayer.Character and LocalPlayer.Character.HumanoidRootPart
                     local closest, dist = nil, 50
@@ -108,16 +105,16 @@ local function RunSquad()
 
                     if closest then
                         RS.Remotes.Teleporters.ChooseStage:FireServer(closest, stg, "Hellmode", false)
-                        task.wait(0.8)
+                        task.wait(0.6)
                         TM = G:FindFirstChild("Story") and G.Story:FindFirstChild("TeleMenu")
-                        if TM and TM.Visible then created, finalStg, finalMode = true, stg, "Hellmode" break end
+                        if TM and TM.Visible then created = true break end
                     end
                 end
                 
                 if not created then
                     for stg = 15, 1, -1 do
                         local id = (stg >= 11) and 3 or ((stg >= 6) and 2 or 1)
-                        tp(El[id][1]) task.wait(0.3) tp(El[id][2]) task.wait(0.5)
+                        tp(El[id][1]) task.wait(0.2) tp(El[id][2]) task.wait(0.4)
                         
                         local hrp = LocalPlayer.Character and LocalPlayer.Character.HumanoidRootPart
                         local closest, dist = nil, 50
@@ -132,22 +129,18 @@ local function RunSquad()
 
                         if closest then
                             RS.Remotes.Teleporters.ChooseStage:FireServer(closest, stg, "Normal", false)
-                            task.wait(0.8)
+                            task.wait(0.6)
                             TM = G:FindFirstChild("Story") and G.Story:FindFirstChild("TeleMenu")
-                            if TM and TM.Visible then created, finalStg, finalMode = true, stg, "Normal" break end
+                            if TM and TM.Visible then created = true break end
                         end
                     end
                 end
 
                 if created and TM then
-                    LocalPlayer:SetAttribute("SquadReady", true)
-                    LocalPlayer:SetAttribute("SquadStage", finalStg)
-                    if squadStatusLabel then squadStatusLabel.Text = "Лобби создано! Жду вас..." end
-                    task.wait(12)
+                    if squadStatusLabel then squadStatusLabel.Text = "Лобби создано! Жду вас (15 сек)..." end
+                    task.wait(15) -- Ждем участников
                     
                     if squadStatusLabel then squadStatusLabel.Text = "Нажимаю Старт!" end
-                    LocalPlayer:SetAttribute("SquadReady", false)
-                    
                     local StartBtn = TM:FindFirstChild("Start")
                     if StartBtn then click(StartBtn) end
                 else
@@ -158,19 +151,31 @@ local function RunSquad()
             task.wait(2)
         end
     else
-        -- УЧАСТНИК
+        -- ================= УЧАСТНИК =================
         if squadStatusLabel then squadStatusLabel.Text = "Жду Хоста..." end
         while isSquadRunning do
             task.wait(0.5)
             local host = Players:FindFirstChild(hostName)
-            if host and host:GetAttribute("SquadReady") == true then
-                local stg = host:GetAttribute("SquadStage") or 1
-                if squadStatusLabel then squadStatusLabel.Text = "Хост создал лобби! Лечу..." end
+            
+            if host and host.Character and host.Character:FindFirstChild("HumanoidRootPart") then
+                local hostPos = host.Character.HumanoidRootPart.Position
                 
-                if host.Character and host.Character:FindFirstChild("HumanoidRootPart") then
-                    tp(host.Character.HumanoidRootPart.Position)
-                    task.wait(1)
+                -- Проверяем, стоит ли Хост на каком-то из лифтов
+                local targetId = nil
+                for i = 1, 3 do
+                    if (hostPos - El[i][2]).Magnitude < 15 then
+                        targetId = i
+                        break
+                    end
+                end
+                
+                if targetId then
+                    if squadStatusLabel then squadStatusLabel.Text = "Хост на лифте "..targetId.."! Лечу..." end
                     
+                    -- Телепортируемся к лифту
+                    tp(El[targetId][1]) task.wait(0.2) tp(El[targetId][2]) task.wait(0.5)
+                    
+                    -- Ищем сам объект лифта
                     local myHrp = LocalPlayer.Character and LocalPlayer.Character:FindFirstChild("HumanoidRootPart")
                     local closestTP, minDist = nil, 50
                     if myHrp then
@@ -183,22 +188,42 @@ local function RunSquad()
                     end
                     
                     if closestTP then
-                        RS.Remotes.Teleporters.ChooseStage:FireServer(closestTP, stg, "Hellmode", false)
-                        task.wait(0.5)
-                        RS.Remotes.Teleporters.ChooseStage:FireServer(closestTP, stg, "Normal", false)
-                        task.wait(1)
+                        -- Пытаемся зайти во все стейджи этого лифта (от макс к мин)
+                        local startStg = (targetId - 1) * 5 + 1
+                        local endStg = targetId * 5
+                        local success = false
                         
-                        local TM = G:FindFirstChild("Story") and G.Story:FindFirstChild("TeleMenu")
-                        if TM and TM.Visible then
-                            if squadStatusLabel then squadStatusLabel.Text = "Я в лобби!" end
-                            while TM.Visible and isSquadRunning do task.wait(1) end
+                        for stg = endStg, startStg, -1 do
+                            -- Пробуем Hell, потом Normal
+                            RS.Remotes.Teleporters.ChooseStage:FireServer(closestTP, stg, "Hellmode", false)
+                            task.wait(0.2)
+                            local TM = G:FindFirstChild("Story") and G.Story:FindFirstChild("TeleMenu")
+                            
+                            if not (TM and TM.Visible) then
+                                RS.Remotes.Teleporters.ChooseStage:FireServer(closestTP, stg, "Normal", false)
+                                task.wait(0.2)
+                                TM = G:FindFirstChild("Story") and G.Story:FindFirstChild("TeleMenu")
+                            end
+                            
+                            if TM and TM.Visible then
+                                success = true
+                                break
+                            end
+                        end
+                        
+                        if success then
+                            if squadStatusLabel then squadStatusLabel.Text = "Успешно зашел в лобби!" end
+                            -- Ждем, пока Хост нажмет Старт (меню закроется)
+                            local TM = G:FindFirstChild("Story") and G.Story:FindFirstChild("TeleMenu")
+                            while TM and TM.Visible and isSquadRunning do
+                                task.wait(1)
+                            end
                             break
                         else
-                            if squadStatusLabel then squadStatusLabel.Text = "Не пустило (занято)." end
+                            if squadStatusLabel then squadStatusLabel.Text = "Не удалось (мест нет)." end
                         end
                     end
                 end
-                break
             end
         end
     end
@@ -220,7 +245,6 @@ Instance.new("UICorner", MainFrame).CornerRadius = UDim.new(0, 12)
 Instance.new("UIStroke", MainFrame).Color = Color3.fromRGB(120, 80, 255)
 MainFrame.ClipsDescendants = true
 
--- Верхняя панель (Drag, Minimize, Close)
 local TopBar = Instance.new("Frame", MainFrame)
 TopBar.Size = UDim2.new(1, 0, 0, 40)
 TopBar.BackgroundColor3 = Color3.fromRGB(25, 25, 35)
@@ -237,7 +261,6 @@ Title.Font = Enum.Font.GothamBold
 Title.TextSize = 14
 Title.TextXAlignment = Enum.TextXAlignment.Left
 
--- Кнопка Свернуть
 local MinBtn = Instance.new("TextButton", TopBar)
 MinBtn.Size = UDim2.new(0, 25, 0, 25)
 MinBtn.Position = UDim2.new(1, -65, 0, 7)
@@ -247,7 +270,6 @@ MinBtn.TextColor3 = Color3.fromRGB(200, 200, 200)
 MinBtn.Font = Enum.Font.GothamBold
 Instance.new("UICorner", MinBtn).CornerRadius = UDim.new(0, 6)
 
--- Кнопка Закрыть
 local CloseBtn = Instance.new("TextButton", TopBar)
 CloseBtn.Size = UDim2.new(0, 25, 0, 25)
 CloseBtn.Position = UDim2.new(1, -35, 0, 7)
@@ -257,13 +279,11 @@ CloseBtn.TextColor3 = Color3.fromRGB(255, 255, 255)
 CloseBtn.Font = Enum.Font.GothamBold
 Instance.new("UICorner", CloseBtn).CornerRadius = UDim.new(0, 6)
 
--- Контент
 local Content = Instance.new("Frame", MainFrame)
 Content.Size = UDim2.new(1, -20, 1, -50)
 Content.Position = UDim2.new(0, 10, 0, 45)
 Content.BackgroundTransparency = 1
 
--- Карточка сквада
 local SquadCard = Instance.new("Frame", Content)
 SquadCard.Size = UDim2.new(1, 0, 0, 210)
 SquadCard.BackgroundColor3 = Color3.fromRGB(25, 25, 35)
@@ -295,7 +315,6 @@ for i = 1, 4 do
     box.FocusLost:Connect(function() Settings.SquadPlayers[i] = box.Text saveSettings() end)
 end
 
--- Кнопки
 local function createBtn(parent, text, pos, size, color)
     local b = Instance.new("TextButton", parent)
     b.Size = size
@@ -307,7 +326,6 @@ local function createBtn(parent, text, pos, size, color)
     b.TextSize = 12
     Instance.new("UICorner", b).CornerRadius = UDim.new(0, 6)
     
-    -- Эффект при наведении
     b.MouseEnter:Connect(function() 
         TweenService:Create(b, TweenInfo.new(0.2), {BackgroundTransparency = 0.2}):Play() 
     end)
@@ -338,7 +356,6 @@ squadStatusLabel.Font = Enum.Font.GothamMedium
 squadStatusLabel.TextSize = 12
 squadStatusLabel.TextXAlignment = Enum.TextXAlignment.Left
 
--- Карточка QoL
 local QoLCard = Instance.new("Frame", Content)
 QoLCard.Size = UDim2.new(1, 0, 0, 100)
 QoLCard.Position = UDim2.new(0, 0, 0, 220)
@@ -437,7 +454,6 @@ UserInputService.InputChanged:Connect(function(input)
     end
 end)
 
--- Минимизация (Свернуть)
 local isMinimized = false
 local MiniIcon = Instance.new("TextButton")
 MiniIcon.Size = UDim2.new(0, 45, 0, 45)
@@ -464,7 +480,6 @@ MiniIcon.MouseButton1Click:Connect(function()
     MiniIcon.Visible = false
 end)
 
--- Перетаскивание мини-иконки
 local miniDrag, miniStart, miniStartPos
 MiniIcon.InputBegan:Connect(function(input)
     if input.UserInputType == Enum.UserInputType.MouseButton1 or input.UserInputType == Enum.UserInputType.Touch then
@@ -481,7 +496,6 @@ UserInputService.InputChanged:Connect(function(input)
     end
 end)
 
--- Закрытие (Уничтожение)
 CloseBtn.MouseButton1Click:Connect(function()
     ScreenGui:Destroy()
 end)
