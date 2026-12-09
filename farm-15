@@ -1,5 +1,5 @@
 -- ============================================================
--- Sorcerer TD | Squad Hub v3.3 (Host Spawn Wait + 10s Delay)
+-- Sorcerer TD | Squad Hub v3.5 (1s Delay + Radius Wait)
 -- ============================================================
 local Players = game:GetService("Players")
 local Workspace = game:GetService("Workspace")
@@ -188,7 +188,6 @@ local function RunSquad()
         while isSquadRunning do
             if not Settings.AutoFarmEnabled then isSquadRunning = false break end
             
-            -- Проверяем, что у всех прогрузился персонаж (HumanoidRootPart)
             local allHere = true
             for _, name in ipairs(allNames) do
                 local p = Players:FindFirstChild(name)
@@ -211,6 +210,7 @@ local function RunSquad()
                 local created, TM = false, nil
                 local id = (stg >= 11) and 3 or ((stg >= 6) and 2 or 1)
                 
+                -- Телепорт к лифту
                 tp(El[id][1]) task.wait(0.2) tp(El[id][2]) task.wait(0.4)
                 
                 local hrp = LocalPlayer.Character and LocalPlayer.Character.HumanoidRootPart
@@ -225,6 +225,8 @@ local function RunSquad()
                 end
 
                 if closest and R.ChooseStage then
+                    tp(closest:FindFirstChildWhichIsA("BasePart").Position)
+                    task.wait(0.3)
                     R.ChooseStage:FireServer(closest, stg, isHell and "Hellmode" or "Normal", false)
                     local t0 = tick()
                     local isMine = false
@@ -250,7 +252,7 @@ local function RunSquad()
                 end
 
                 if created and TM then
-                    if squadStatusLabel then squadStatusLabel.Text = "Лобби создано! Жду вас..." end
+                    if squadStatusLabel then squadStatusLabel.Text = "Лобби создано! Жду вас 20 сек..." end
                     local lobbyStartTime = tick()
                     
                     while isSquadRunning do
@@ -271,7 +273,7 @@ local function RunSquad()
                                 if name ~= LocalPlayer.Name then
                                     local p = Players:FindFirstChild(name)
                                     if p and p.Character and p.Character:FindFirstChild("HumanoidRootPart") then
-                                        if (p.Character.HumanoidRootPart.Position - hostHrp.Position).Magnitude > 10 then
+                                        if (p.Character.HumanoidRootPart.Position - hostHrp.Position).Magnitude > 15 then
                                             allGathered = false break
                                         end
                                     else
@@ -289,7 +291,7 @@ local function RunSquad()
                             break
                         end
                         
-                        if tick() - lobbyStartTime > 10 then
+                        if tick() - lobbyStartTime > 20 then -- Ждем 20 секунд
                             if squadStatusLabel then squadStatusLabel.Text = "Никто не пришел. Выхожу..." end
                             if currentTM:FindFirstChild("Leave") then click(currentTM:FindFirstChild("Leave")) end
                             task.wait(2) break
@@ -305,8 +307,7 @@ local function RunSquad()
     else
         -- УЧАСТНИК
         if squadStatusLabel then squadStatusLabel.Text = "Жду Хоста..." end
-        local lastHostPos = Vector3.new(0,0,0)
-        local stationaryTime = 0
+        local lastHostElevator = nil
         local lastAttempt = 0
 
         while isSquadRunning do
@@ -317,25 +318,31 @@ local function RunSquad()
             if host and host.Character and host.Character:FindFirstChild("HumanoidRootPart") then
                 local currentPos = host.Character.HumanoidRootPart.Position
                 
-                if (currentPos - lastHostPos).Magnitude < 2 then
-                    stationaryTime = stationaryTime + 0.25
-                else
-                    stationaryTime = 0
-                    lastHostPos = currentPos
+                -- Ищем ближайший лифт к Хосту
+                local closestElId = nil
+                local minDist = 9999
+                for i = 1, 3 do
+                    local dist = (El[i][2] - currentPos).Magnitude
+                    if dist < minDist then minDist = dist closestElId = i end
                 end
                 
-                if stationaryTime >= 5 and tick() - lastAttempt > 8 then
-                    local closestElId = nil
-                    local minDist = 9999
-                    for i = 1, 3 do
-                        local dist = (El[i][2] - currentPos).Magnitude
-                        if dist < minDist then minDist = dist closestElId = i end
+                -- Если Хост в радиусе 25 метров от лифта
+                if closestElId and minDist <= 25 then
+                    -- Если Хост только что подошел к лифту
+                    if lastHostElevator ~= closestElId then
+                        lastHostElevator = closestElId
+                        if squadStatusLabel then squadStatusLabel.Text = "Хост у лифта "..closestElId.."! Жду 1 сек..." end
+                        task.wait(1) -- Ждем ровно 1 секунду как ты просил!
                     end
                     
-                    if closestElId and minDist <= 30 then
-                        if squadStatusLabel then squadStatusLabel.Text = "Хост у лифта "..closestElId.."! Лечу..." end
+                    -- Пытаемся зайти (с интервалом 4 сек, если не получилось)
+                    if tick() - lastAttempt > 4 then
+                        lastAttempt = tick()
+                        if squadStatusLabel then squadStatusLabel.Text = "Пытаюсь зайти..." end
                         
-                        tp(El[closestElId][1]) task.wait(0.2) tp(El[closestElId][2]) task.wait(0.5)
+                        -- Телепорт к лифту
+                        tp(El[closestElId][2])
+                        task.wait(0.3)
                         
                         local myHrp = LocalPlayer.Character and LocalPlayer.Character:FindFirstChild("HumanoidRootPart")
                         local closestTP, distToTP = nil, 50
@@ -351,65 +358,39 @@ local function RunSquad()
                         if closestTP and R.ChooseStage then
                             local targetStg = Settings.IsHellMode and Settings.HellStage or Settings.NormalStage
                             local targetMode = Settings.IsHellMode and "Hellmode" or "Normal"
-                            local success = false
                             
-                            if squadStatusLabel then squadStatusLabel.Text = "Жду создания лобби..." end
-                            task.wait(3) -- Ждем 3 секунды, чтобы Хост создал лобби
-                            
-                            for attempt = 1, 3 do
-                                if not isSquadRunning then break end
-                                
-                                R.ChooseStage:FireServer(closestTP, targetStg, targetMode, false)
-                                task.wait(1)
-                                
-                                local TM = G:FindFirstChild("Story") and G.Story:FindFirstChild("TeleMenu")
-                                if TM and TM.Visible then
-                                    local startBtn = TM:FindFirstChild("Start")
-                                    if startBtn and startBtn.Visible then
-                                        -- Мы случайно создали лобби (Хост не успел), выходим!
-                                        if squadStatusLabel then squadStatusLabel.Text = "Ошибка: я создал лобби. Выхожу..." end
-                                        if TM:FindFirstChild("Leave") then click(TM:FindFirstChild("Leave")) end
-                                        if R.HostLeave then pcall(function() R.HostLeave:FireServer(closestTP) end) end
-                                        task.wait(2)
-                                    else
-                                        -- Успешно зашли в лобби Хоста
-                                        success = true
-                                        break
-                                    end
-                                else
-                                    -- Если не вышло в Hell, пробуем Normal
-                                    if targetMode == "Hellmode" then
-                                        R.ChooseStage:FireServer(closestTP, targetStg, "Normal", false)
-                                        task.wait(1)
-                                        local TM2 = G:FindFirstChild("Story") and G.Story:FindFirstChild("TeleMenu")
-                                        if TM2 and TM2.Visible then
-                                            local sBtn = TM2:FindFirstChild("Start")
-                                            if sBtn and sBtn.Visible then
-                                                if TM2:FindFirstChild("Leave") then click(TM2:FindFirstChild("Leave")) end
-                                                if R.HostLeave then pcall(function() R.HostLeave:FireServer(closestTP) end) end
-                                                task.wait(2)
-                                            else
-                                                success = true
-                                                break
-                                            end
-                                        end
-                                    end
-                                end
-                                task.wait(1)
+                            -- Пытаемся зайти в Хелл или Нормал
+                            R.ChooseStage:FireServer(closestTP, targetStg, targetMode, false)
+                            task.wait(0.5)
+                            local TM = G:FindFirstChild("Story") and G.Story:FindFirstChild("TeleMenu")
+                            if not (TM and TM.Visible) and targetMode == "Hellmode" then
+                                R.ChooseStage:FireServer(closestTP, targetStg, "Normal", false)
+                                task.wait(0.5)
                             end
                             
-                            if success then
-                                if squadStatusLabel then squadStatusLabel.Text = "Успешно зашел!" end
-                                local TM = G:FindFirstChild("Story") and G.Story:FindFirstChild("TeleMenu")
-                                while TM and TM.Visible and isSquadRunning do task.wait(1) end
-                                break
-                            else
-                                if squadStatusLabel then squadStatusLabel.Text = "Не удалось зайти. Жду..." end
+                            -- Проверяем результат
+                            task.wait(1)
+                            local currentTM = G:FindFirstChild("Story") and G.Story:FindFirstChild("TeleMenu")
+                            if currentTM and currentTM.Visible then
+                                local startBtn = currentTM:FindFirstChild("Start")
+                                if startBtn and startBtn.Visible then
+                                    -- Мы случайно создали лобби, выходим!
+                                    if squadStatusLabel then squadStatusLabel.Text = "Ошибка: я создал лобби. Выхожу..." end
+                                    if currentTM:FindFirstChild("Leave") then click(currentTM:FindFirstChild("Leave")) end
+                                    if R.HostLeave then pcall(function() R.HostLeave:FireServer(closestTP) end) end
+                                    task.wait(2)
+                                else
+                                    -- Успешно зашли в лобби Хоста
+                                    if squadStatusLabel then squadStatusLabel.Text = "Успешно зашел!" end
+                                    while currentTM and currentTM.Visible and isSquadRunning do task.wait(1) end
+                                    break
+                                end
                             end
                         end
-                        lastAttempt = tick() 
-                        stationaryTime = 0
                     end
+                else
+                    -- Хост отошел от лифта, сбрасываем флаг
+                    lastHostElevator = nil
                 end
             end
         end
@@ -508,7 +489,7 @@ local Title = Instance.new("TextLabel", TopBar)
 Title.Size = UDim2.new(1, -100, 1, 0)
 Title.Position = UDim2.new(0, 20, 0, 0)
 Title.BackgroundTransparency = 1
-Title.Text = "Squad Farm | v3.3"
+Title.Text = "Squad Farm | v3.5"
 Title.TextColor3 = Color3.fromRGB(200, 180, 255)
 Title.Font = Enum.Font.GothamBold
 Title.TextSize = 16
