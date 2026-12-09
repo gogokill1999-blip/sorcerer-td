@@ -1,14 +1,6 @@
 -- ============================================================
--- Sorcerer TD | Squad Hub v3.0 (Full Auto-Farm + Debug)
+-- Sorcerer TD | Squad Hub v3.1 (AutoFarm Fix + AutoLoad Toggle)
 -- ============================================================
-local SCRIPT_URL = "https://raw.githubusercontent.com/gogokill1999-blip/sorcerer-td/refs/heads/main/farm-15" 
-
-pcall(function()
-    if queue_on_teleport then
-        queue_on_teleport(string.format('loadstring(game:HttpGet("%s"))()', SCRIPT_URL))
-    end
-end)
-
 local Players = game:GetService("Players")
 local Workspace = game:GetService("Workspace")
 local ReplicatedStorage = game:GetService("ReplicatedStorage")
@@ -20,6 +12,26 @@ local VirtualUser = game:GetService("VirtualUser")
 local LocalPlayer = Players.LocalPlayer
 local G = LocalPlayer:WaitForChild("PlayerGui")
 local RS = ReplicatedStorage
+
+local SETTINGS_FILE = "SorcererSquad_Farm_" .. LocalPlayer.UserId .. ".json"
+local SCRIPT_URL = "https://raw.githubusercontent.com/gogokill1999-blip/sorcerer-td/refs/heads/main/farm-15" 
+
+-- ============ АВТО-ЗАГРУЗКА (ПРОВЕРКА НАСТРОЕК ДО ЗАПУСКА) ============
+local preAutoLoad = true
+pcall(function()
+    if isfile(SETTINGS_FILE) then
+        local data = HttpService:JSONDecode(readfile(SETTINGS_FILE))
+        if data.AutoLoad ~= nil then preAutoLoad = data.AutoLoad end
+    end
+end)
+
+if preAutoLoad then
+    pcall(function()
+        if queue_on_teleport then
+            queue_on_teleport(string.format('loadstring(game:HttpGet("%s"))()', SCRIPT_URL))
+        end
+    end)
+end
 
 -- ============ УМНЫЙ ПОИСК РЕМОУТОВ ============
 local function getRemote(...)
@@ -57,17 +69,16 @@ end
 task.spawn(refreshData)
 
 -- ============ НАСТРОЙКИ ============
-local SETTINGS_FILE = "SorcererSquad_Farm_" .. LocalPlayer.UserId .. ".json"
 local DefaultSettings = {
     SquadPlayers = {LocalPlayer.Name, "", "", ""},
     AutoFarmEnabled = false,
-    IsHellMode = false,      -- Режим Хелл
-    NormalStage = 1,         -- 1-15
-    HellStage = 1,           -- 1-15
-    AutoLoadoutSwitch = true,-- Авто-смена набора на Хелле
+    IsHellMode = false,
+    NormalStage = 1,
+    HellStage = 1,
+    AutoLoadoutSwitch = true,
     Loadouts = {{}, {}, {}},
     AutoLeaveState = true, AutoPlayState = true, AntiAFK = true,
-    FPSBoost = false,
+    FPSBoost = false, AutoLoad = true,
     Scale = 1, PosX = 0.5, PosXOffset = -270, PosY = 0.5, PosYOffset = -220
 }
 local Settings = {}
@@ -91,6 +102,10 @@ local function tp(pos)
     if LocalPlayer.Character and LocalPlayer.Character:FindFirstChild("HumanoidRootPart") then 
         LocalPlayer.Character:PivotTo(CFrame.new(pos + Vector3.new(0, 3, 0))) 
     end 
+end
+
+local function isInLobby()
+    return (Workspace:FindFirstChild("DisasterEntry") or Workspace:FindFirstChild("PinataTeleporters") or Workspace:FindFirstChild("CullingEntry") or Workspace:FindFirstChild("Base")) ~= nil
 end
 
 local El = {
@@ -176,6 +191,7 @@ local function RunSquad()
     if LocalPlayer.Name == hostName then
         if squadStatusLabel then squadStatusLabel.Text = "Жду сквад..." end
         while isSquadRunning do
+            if not Settings.AutoFarmEnabled then isSquadRunning = false break end
             local allHere = true
             for _, name in ipairs(allNames) do
                 if not Players:FindFirstChild(name) then allHere = false break end
@@ -189,9 +205,7 @@ local function RunSquad()
                 local stg = Settings.IsHellMode and Settings.HellStage or Settings.NormalStage
                 local isHell = Settings.IsHellMode
                 
-                if squadStatusLabel then 
-                    squadStatusLabel.Text = "Создаю "..(isHell and "HELL " or "NORMAL ")..stg.."..." 
-                end
+                if squadStatusLabel then squadStatusLabel.Text = "Создаю "..(isHell and "HELL " or "NORMAL ")..stg.."..." end
                 
                 local created, TM = false, nil
                 local id = (stg >= 11) and 3 or ((stg >= 6) and 2 or 1)
@@ -210,7 +224,6 @@ local function RunSquad()
                 end
 
                 if closest and R.ChooseStage then
-                    -- Отправляем режим Hellmode если нужно
                     R.ChooseStage:FireServer(closest, stg, isHell and "Hellmode" or "Normal", false)
                     local t0 = tick()
                     local isMine = false
@@ -289,7 +302,6 @@ local function RunSquad()
             task.wait(2)
         end
     else
-        -- УЧАСТНИК
         if squadStatusLabel then squadStatusLabel.Text = "Жду Хоста..." end
         local lastHostPos = Vector3.new(0,0,0)
         local stationaryTime = 0
@@ -297,6 +309,7 @@ local function RunSquad()
 
         while isSquadRunning do
             task.wait(0.25)
+            if not Settings.AutoFarmEnabled then isSquadRunning = false break end
             local host = Players:FindFirstChild(hostName)
             
             if host and host.Character and host.Character:FindFirstChild("HumanoidRootPart") then
@@ -460,7 +473,7 @@ local Title = Instance.new("TextLabel", TopBar)
 Title.Size = UDim2.new(1, -100, 1, 0)
 Title.Position = UDim2.new(0, 20, 0, 0)
 Title.BackgroundTransparency = 1
-Title.Text = "Squad Farm | v3.0"
+Title.Text = "Squad Farm | v3.1"
 Title.TextColor3 = Color3.fromRGB(200, 180, 255)
 Title.Font = Enum.Font.GothamBold
 Title.TextSize = 16
@@ -599,7 +612,7 @@ addTabButton("Settings")
 
 -- ============ TAB 1: AUTO-FARM ============
 local farmPage = Tabs["Auto-Farm"]
-local FarmCard = createCard(farmPage, "Автоматический фарм (Normal -> Hell)", 180)
+local FarmCard = createCard(farmPage, "Автоматический фарм", 180)
 
 local statusLbl = Instance.new("TextLabel", FarmCard)
 statusLbl.Size = UDim2.new(1, -20, 0, 40)
@@ -617,24 +630,35 @@ local function updateFarmUI()
 end
 updateFarmUI()
 
-local autoSwitchBtn = createBtn(FarmCard, Settings.AutoLoadoutSwitch and "Авто-смена набора на Hell: ВКЛ" or "Авто-смена набора на Hell: ВЫКЛ", UDim2.new(0, 10, 0, 80), UDim2.new(1, -20, 0, 28), Settings.AutoLoadoutSwitch and Color3.fromRGB(50, 200, 100) or Color3.fromRGB(60, 60, 80))
+local autoSwitchBtn = createBtn(FarmCard, Settings.AutoLoadoutSwitch and "Авто-смена набора: ВКЛ" or "Авто-смена набора: ВЫКЛ", UDim2.new(0, 10, 0, 80), UDim2.new(1, -20, 0, 28), Settings.AutoLoadoutSwitch and Color3.fromRGB(50, 200, 100) or Color3.fromRGB(60, 60, 80))
 autoSwitchBtn.MouseButton1Click:Connect(function()
     Settings.AutoLoadoutSwitch = not Settings.AutoLoadoutSwitch
-    autoSwitchBtn.Text = Settings.AutoLoadoutSwitch and "Авто-смена набора на Hell: ВКЛ" or "Авто-смена набора на Hell: ВЫКЛ"
+    autoSwitchBtn.Text = Settings.AutoLoadoutSwitch and "Авто-смена набора: ВКЛ" or "Авто-смена набора: ВЫКЛ"
     autoSwitchBtn.BackgroundColor3 = Settings.AutoLoadoutSwitch and Color3.fromRGB(50, 200, 100) or Color3.fromRGB(60, 60, 80)
     saveSettings()
 end)
 
-local startFarmBtn = createBtn(FarmCard, "Запустить Фулл-Авто", UDim2.new(0, 10, 0, 120), UDim2.new(1, -20, 0, 35), Color3.fromRGB(200, 60, 60))
-startFarmBtn.MouseButton1Click:Connect(function()
-    Settings.AutoFarmEnabled = not Settings.AutoFarmEnabled
+local startFarmBtn = createBtn(FarmCard, "", UDim2.new(0, 10, 0, 120), UDim2.new(1, -20, 0, 35), Color3.fromRGB(200, 60, 60))
+
+local function updateStartBtn()
     if Settings.AutoFarmEnabled then
         startFarmBtn.Text = "ОСТАНОВИТЬ ФАРМ"
         startFarmBtn.BackgroundColor3 = Color3.fromRGB(150, 50, 50)
-        task.spawn(RunSquad)
     else
         startFarmBtn.Text = "Запустить Фулл-Авто"
-        startFarmBtn.BackgroundColor3 = Color3.fromRGB(200, 60, 60)
+        startFarmBtn.BackgroundColor3 = Color3.fromRGB(60, 180, 60)
+    end
+end
+updateStartBtn()
+
+startFarmBtn.MouseButton1Click:Connect(function()
+    Settings.AutoFarmEnabled = not Settings.AutoFarmEnabled
+    saveSettings()
+    updateStartBtn()
+    
+    if Settings.AutoFarmEnabled then
+        task.spawn(RunSquad)
+    else
         isSquadRunning = false
     end
 end)
@@ -688,11 +712,52 @@ loadoutStatusLabel.Font = Enum.Font.GothamMedium
 loadoutStatusLabel.TextSize = 11
 loadoutStatusLabel.TextXAlignment = Enum.TextXAlignment.Left
 
--- ============ TAB 4: DEBUG (ТЕСТ) ============
+-- ============ TAB 4: DEBUG (РУЧНАЯ НАСТРОЙКА) ============
 local debugPage = Tabs["Debug"]
-local DebugCard = createCard(debugPage, "Тест логики (Симуляция)", 180)
+local DebugCard = createCard(debugPage, "Ручная настройка прогресса", 180)
 
-createBtn(DebugCard, "Симулировать ПОБЕДУ", UDim2.new(0, 10, 0, 35), UDim2.new(1, -20, 0, 28), Color3.fromRGB(50, 200, 100)).MouseButton1Click:Connect(function()
+local normalBox = Instance.new("TextBox", DebugCard)
+normalBox.Size = UDim2.new(0, 70, 0, 28)
+normalBox.Position = UDim2.new(0, 10, 0, 35)
+normalBox.BackgroundColor3 = Color3.fromRGB(15, 15, 22)
+normalBox.Text = tostring(Settings.NormalStage)
+normalBox.TextColor3 = Color3.fromRGB(255, 255, 255)
+normalBox.Font = Enum.Font.GothamBold
+normalBox.TextSize = 13
+Instance.new("UICorner", normalBox).CornerRadius = UDim.new(0, 6)
+
+local setNormalBtn = createBtn(DebugCard, "Применить Normal", UDim2.new(0, 85, 0, 35), UDim2.new(0, 130, 0, 28), Color3.fromRGB(60, 60, 80))
+setNormalBtn.MouseButton1Click:Connect(function()
+    local val = tonumber(normalBox.Text) or 1
+    Settings.IsHellMode = false
+    Settings.NormalStage = math.clamp(val, 1, 15)
+    saveSettings()
+    updateFarmUI()
+    normalBox.Text = tostring(Settings.NormalStage)
+end)
+
+local hellBox = Instance.new("TextBox", DebugCard)
+hellBox.Size = UDim2.new(0, 70, 0, 28)
+hellBox.Position = UDim2.new(0, 10, 0, 75)
+hellBox.BackgroundColor3 = Color3.fromRGB(15, 15, 22)
+hellBox.Text = tostring(Settings.HellStage)
+hellBox.TextColor3 = Color3.fromRGB(255, 255, 255)
+hellBox.Font = Enum.Font.GothamBold
+hellBox.TextSize = 13
+Instance.new("UICorner", hellBox).CornerRadius = UDim.new(0, 6)
+
+local setHellBtn = createBtn(DebugCard, "Применить Hell", UDim2.new(0, 85, 0, 75), UDim2.new(0, 130, 0, 28), Color3.fromRGB(60, 60, 80))
+setHellBtn.MouseButton1Click:Connect(function()
+    local val = tonumber(hellBox.Text) or 1
+    Settings.IsHellMode = true
+    Settings.HellStage = math.clamp(val, 1, 15)
+    saveSettings()
+    updateFarmUI()
+    hellBox.Text = tostring(Settings.HellStage)
+end)
+
+local simWinBtn = createBtn(DebugCard, "Симулировать ПОБЕДУ", UDim2.new(0, 10, 0, 115), UDim2.new(1, -20, 0, 28), Color3.fromRGB(50, 200, 100))
+simWinBtn.MouseButton1Click:Connect(function()
     if Settings.IsHellMode then
         Settings.HellStage = Settings.HellStage + 1
         if Settings.HellStage > 15 then Settings.HellStage = 15 end
@@ -707,24 +772,13 @@ createBtn(DebugCard, "Симулировать ПОБЕДУ", UDim2.new(0, 10, 0
     end
     saveSettings()
     updateFarmUI()
-end)
-
-createBtn(DebugCard, "Симулировать ПОРАЖЕНИЕ", UDim2.new(0, 10, 0, 75), UDim2.new(1, -20, 0, 28), Color3.fromRGB(200, 60, 60)).MouseButton1Click:Connect(function()
-    -- При поражении стадия не меняется
-    updateFarmUI()
-end)
-
-createBtn(DebugCard, "Сбросить прогресс (Normal 1)", UDim2.new(0, 10, 0, 115), UDim2.new(1, -20, 0, 28), Color3.fromRGB(60, 60, 80)).MouseButton1Click:Connect(function()
-    Settings.IsHellMode = false
-    Settings.NormalStage = 1
-    Settings.HellStage = 1
-    saveSettings()
-    updateFarmUI()
+    normalBox.Text = tostring(Settings.NormalStage)
+    hellBox.Text = tostring(Settings.HellStage)
 end)
 
 -- ============ TAB 5: SETTINGS ============
 local settingsPage = Tabs["Settings"]
-local QoLCard = createCard(settingsPage, "Механики", 170)
+local QoLCard = createCard(settingsPage, "Механики", 210)
 
 createBtn(QoLCard, "FPS Boost: "..(Settings.FPSBoost and "ВКЛ" or "ВЫКЛ"), UDim2.new(0, 10, 0, 35), UDim2.new(0, 160, 0, 28), Settings.FPSBoost and Color3.fromRGB(50, 200, 100) or Color3.fromRGB(60, 60, 80)).MouseButton1Click:Connect(function(btn)
     Settings.FPSBoost = not Settings.FPSBoost
@@ -739,6 +793,16 @@ createBtn(QoLCard, "Anti-AFK: "..(Settings.AntiAFK and "ВКЛ" or "ВЫКЛ"), 
     btn.Text = "Anti-AFK: "..(Settings.AntiAFK and "ВКЛ" or "ВЫКЛ")
     btn.BackgroundColor3 = Settings.AntiAFK and Color3.fromRGB(50, 200, 100) or Color3.fromRGB(60, 60, 80)
     saveSettings()
+end)
+
+createBtn(QoLCard, "Auto-Load (после ТП): "..(Settings.AutoLoad and "ВКЛ" or "ВЫКЛ"), UDim2.new(0, 10, 0, 75), UDim2.new(0, 330, 0, 28), Settings.AutoLoad and Color3.fromRGB(50, 200, 100) or Color3.fromRGB(60, 60, 80)).MouseButton1Click:Connect(function(btn)
+    Settings.AutoLoad = not Settings.AutoLoad
+    btn.Text = "Auto-Load (после ТП): "..(Settings.AutoLoad and "ВКЛ" or "ВЫКЛ")
+    btn.BackgroundColor3 = Settings.AutoLoad and Color3.fromRGB(50, 200, 100) or Color3.fromRGB(60, 60, 80)
+    saveSettings()
+    if Settings.AutoLoad then
+        pcall(function() if queue_on_teleport then queue_on_teleport(string.format('loadstring(game:HttpGet("%s"))()', SCRIPT_URL)) end end)
+    end
 end)
 
 if Settings.FPSBoost then task.spawn(EnableFPSBoost) end
@@ -775,7 +839,6 @@ local function handleMatchEnd()
         if not endScreen or not endScreen.Visible then MatchEnded = false return end
         task.wait(1.5)
 
-        -- Определяем Победа или Поражение
         local isVictory = false
         for _, v in ipairs(endScreen:GetDescendants()) do
             if v:IsA("TextLabel") and string.find(string.lower(v.Text), "victory") then 
@@ -784,7 +847,6 @@ local function handleMatchEnd()
             end
         end
 
-        -- ОБНОВЛЕНИЕ СТАДИЙ (АВТО-ФАРМ)
         if isVictory then
             if Settings.IsHellMode then
                 if Settings.HellStage < 15 then
@@ -803,7 +865,6 @@ local function handleMatchEnd()
             updateFarmUI()
         end
 
-        -- РЕСТАРТ ИЛИ ВЫХОД
         if Settings.AutoPlayState and not Settings.AutoLeaveState then
             local replayBtn = endScreen:FindFirstChild("Replay", true)
             if replayBtn then
@@ -830,9 +891,9 @@ local function handleMatchEnd()
 
             task.wait(5)
             
-            -- Если ферма включена, перезапускаем сквад
             if Settings.AutoFarmEnabled then
-                task.spawn(RunSquad)
+                -- Мы вернулись в лобби, сбрасываем флаг, чтобы фоновый цикл запустил новый матч
+                isSquadRunning = false
             end
         end
         
@@ -857,6 +918,19 @@ LocalPlayer.Idled:Connect(function()
     if Settings.AntiAFK then
         VirtualUser:CaptureController()
         VirtualUser:ClickButton2(Vector2.new())
+    end
+end)
+
+-- ============ ФОНОВЫЙ ЦИКЛ ФЕРМЫ (УМНЫЙ) ============
+task.spawn(function()
+    while task.wait(3) do
+        if Settings.AutoFarmEnabled then
+            if not MatchEnded and isInLobby() then
+                if not isSquadRunning then
+                    task.spawn(RunSquad)
+                end
+            end
+        end
     end
 end)
 
