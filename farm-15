@@ -1,5 +1,5 @@
 -- ============================================================
--- Sorcerer TD | Premium Squad Hub + Loadouts
+-- Sorcerer TD | Premium Squad Hub + Loadouts (FULL FIXED)
 -- ============================================================
 local SCRIPT_URL = "https://raw.githubusercontent.com/gogokill1999-blip/sorcerer-td/refs/heads/main/farm-15" 
 
@@ -20,14 +20,33 @@ local VirtualUser = game:GetService("VirtualUser")
 local LocalPlayer = Players.LocalPlayer
 local G = LocalPlayer:WaitForChild("PlayerGui")
 local RS = ReplicatedStorage
-local HL = RS.Remotes.Teleporters:FindFirstChild("HostLeave")
+
+-- ============ УМНЫЙ ПОИСК РЕМОУТОВ ============
+local function getRemote(...)
+    local cur = RS
+    for _, name in ipairs({...}) do
+        cur = cur:FindFirstChild(name)
+        if not cur then return nil end
+    end
+    return cur
+end
+
+local function findRemote(name, cls)
+    for _, obj in ipairs(RS:GetDescendants()) do
+        if obj.Name == name and (not cls or obj:IsA(cls)) then return obj end
+    end
+    return nil
+end
 
 local R = {
-    EquipTower = RS.Remotes.Towers.EquipTower,
-    UnequipTower = RS.Remotes.Towers.UnequipTower,
-    GetAllData = RS.Functions.GetAllData
+    EquipTower = getRemote("Remotes", "Towers", "EquipTower") or findRemote("EquipTower", "RemoteEvent"),
+    UnequipTower = getRemote("Remotes", "Towers", "UnequipTower") or findRemote("UnequipTower", "RemoteEvent"),
+    GetAllData = findRemote("GetAllData", "RemoteFunction"),
+    ChooseStage = getRemote("Remotes", "Teleporters", "ChooseStage"),
+    HostLeave = getRemote("Remotes", "Teleporters", "HostLeave")
 }
 
+-- ============ КЭШ ДАННЫХ ============
 local CachedData = nil
 local function refreshData()
     if not R.GetAllData then return false end
@@ -44,7 +63,7 @@ local DefaultSettings = {
     SquadAutoStart = false,
     AutoLeaveState = false, AutoPlayState = false, AntiAFK = true,
     FPSBoost = false,
-    Loadouts = {{}, {}, {}} -- 3 слота для наборов (UUID юнитов)
+    Loadouts = {{}, {}, {}} -- 3 слота
 }
 local Settings = {}
 for k, v in pairs(DefaultSettings) do Settings[k] = v end
@@ -80,13 +99,14 @@ local loadoutStatusLabel = nil
 
 local function SaveLoadout(index)
     if not CachedData then refreshData() end
-    if not CachedData or not CachedData.Towers then return end
+    if not CachedData or not CachedData.Towers then 
+        if loadoutStatusLabel then loadoutStatusLabel.Text = "Ошибка: Нет данных о башнях" end
+        return 
+    end
     
     local equipped = {}
     for uuid, t in pairs(CachedData.Towers) do
-        if t.Equipped then
-            table.insert(equipped, uuid)
-        end
+        if t.Equipped then table.insert(equipped, uuid) end
     end
     
     if #equipped == 0 then
@@ -111,7 +131,6 @@ local function LoadLoadout(index)
     
     if loadoutStatusLabel then loadoutStatusLabel.Text = "Снимаю текущих юнитов..." end
     task.spawn(function()
-        -- Снимаем всех текущих
         for uuid, t in pairs(CachedData.Towers) do
             if t.Equipped and R.UnequipTower then
                 pcall(function() R.UnequipTower:FireServer(uuid) end)
@@ -122,7 +141,6 @@ local function LoadLoadout(index)
         task.wait(0.3)
         if loadoutStatusLabel then loadoutStatusLabel.Text = "Надеваю набор " .. index .. "..." end
         
-        -- Надеваем из набора
         for _, uuid in ipairs(uuids) do
             if CachedData.Towers[uuid] and R.EquipTower then
                 pcall(function() R.EquipTower:FireServer(uuid) end)
@@ -184,8 +202,8 @@ local function RunSquad()
                         end
                     end
 
-                    if closest then
-                        RS.Remotes.Teleporters.ChooseStage:FireServer(closest, stg, "Hellmode", false)
+                    if closest and R.ChooseStage then
+                        R.ChooseStage:FireServer(closest, stg, "Hellmode", false)
                         local t0 = tick()
                         local isMine = false
                         
@@ -202,7 +220,7 @@ local function RunSquad()
                             created = true break
                         elseif TM and TM.Visible then
                             if TM:FindFirstChild("Leave") then click(TM:FindFirstChild("Leave")) end
-                            if HL and closest then pcall(function() HL:FireServer(closest) end) end
+                            if R.HostLeave then pcall(function() R.HostLeave:FireServer(closest) end) end
                             task.wait(1.5)
                         end
                     end
@@ -224,8 +242,8 @@ local function RunSquad()
                             end
                         end
 
-                        if closest then
-                            RS.Remotes.Teleporters.ChooseStage:FireServer(closest, stg, "Normal", false)
+                        if closest and R.ChooseStage then
+                            R.ChooseStage:FireServer(closest, stg, "Normal", false)
                             local t0 = tick()
                             local isMine = false
                             
@@ -242,7 +260,7 @@ local function RunSquad()
                                 created = true break
                             elseif TM and TM.Visible then
                                 if TM:FindFirstChild("Leave") then click(TM:FindFirstChild("Leave")) end
-                                if HL and closest then pcall(function() HL:FireServer(closest) end) end
+                                if R.HostLeave then pcall(function() R.HostLeave:FireServer(closest) end) end
                                 task.wait(1.5)
                             end
                         end
@@ -349,17 +367,17 @@ local function RunSquad()
                             end
                         end
                         
-                        if closestTP then
+                        if closestTP and R.ChooseStage then
                             local startStg = (closestElId - 1) * 5 + 1
                             local endStg = closestElId * 5
                             local success = false
                             
                             for stg = endStg, startStg, -1 do
-                                RS.Remotes.Teleporters.ChooseStage:FireServer(closestTP, stg, "Hellmode", false)
+                                R.ChooseStage:FireServer(closestTP, stg, "Hellmode", false)
                                 task.wait(0.2)
                                 local TM = G:FindFirstChild("Story") and G.Story:FindFirstChild("TeleMenu")
                                 if not (TM and TM.Visible) then
-                                    RS.Remotes.Teleporters.ChooseStage:FireServer(closestTP, stg, "Normal", false)
+                                    R.ChooseStage:FireServer(closestTP, stg, "Normal", false)
                                     task.wait(0.2)
                                     TM = G:FindFirstChild("Story") and G.Story:FindFirstChild("TeleMenu")
                                 end
@@ -437,7 +455,7 @@ ScreenGui.ResetOnSpawn = false
 ScreenGui.Parent = G
 
 local MainFrame = Instance.new("Frame")
-MainFrame.Size = UDim2.new(0, 460, 0, 580) -- Увеличили высоту под наборы
+MainFrame.Size = UDim2.new(0, 460, 0, 580)
 MainFrame.Position = UDim2.new(0.5, -230, 0.5, -290)
 MainFrame.BackgroundColor3 = Color3.fromRGB(15, 15, 22)
 MainFrame.Active = true
