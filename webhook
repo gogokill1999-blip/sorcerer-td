@@ -1,0 +1,122 @@
+-- ============================================================
+-- Sorcerer TD | Drop & Match Webhook Logger
+-- ============================================================
+
+-- [????-??????] 
+-- ????? ?????? ??????? ????? ?????????, ??????? ???? ??? ?? GitHub ? ?????? ?????? ????:
+local SCRIPT_URL = "" -- ?????? ?????? ????, ???? ????? ????-??????????
+pcall(function()
+    if SCRIPT_URL ~= "" and queue_on_teleport then
+        queue_on_teleport(string.format('loadstring(game:HttpGet("%s"))()', SCRIPT_URL))
+    end
+end)
+
+local P = game:GetService("Players").LocalPlayer
+local G = P:WaitForChild("PlayerGui")
+local HttpService = game:GetService("HttpService")
+
+-- ============ WEBHOOK URLS ============
+local URL_SHADOW = "https://discord.com/api/webhooks/1580263091025879110/rko5F88pmO6jrcmpwzl385o88_4QfiZMvvmmlO4eVYM__I3Li2KFF5Fbp0Qaa6PG2qq4"
+local URL_SUKUNA = "https://discord.com/api/webhooks/1580263179743666307/dWb3rGySU9T0JRIPFywCeXElsOjeJjwNx5oI6K-OcyGFUYUTD2uUHtDG1c7em7WBYrTR"
+local URL_SCROLL = "https://discord.com/api/webhooks/1580263260471435335/-gxhssbPY4qbwD2GGZ1LhmY5Zg79YuHdAg0WrVDASFrFpBqZ9qRKscsqlIIuu05ic4AX"
+local URL_LOSE   = "https://discord.com/api/webhooks/1580263335147081859/jlMlbIVXa5LBLU-YxesUGUWBmOhxGbqIz9a6Rm_xFV_dL_T_lW_VmThUt6KbDch2NNF4"
+local URL_WIN    = "https://discord.com/api/webhooks/1580263411504259233/qSQjzzH5BPeFlqGtU41dRlCQGYidsjP1AiRhILK6WD13kudzWKVbnFMvUQiIJq-ceRXP"
+
+-- ============ ???????? ??????? ============
+local function sendWebhook(url, title, desc, color)
+    local payload = HttpService:JSONEncode({
+        username = "Sorcerer TD Tracker",
+        embeds = {{
+            title = title,
+            description = desc,
+            color = color or 3447003,
+            footer = { text = "Server ID: " .. game.JobId },
+            timestamp = DateTime.now():ToIsoDate()
+        }}
+    })
+
+    local req = syn and syn.request or request or http_request or http.request
+    if req then
+        task.spawn(function()
+            pcall(function()
+                req({Url = url, Method = "POST", Headers = {["Content-Type"] = "application/json"}, Body = payload})
+            end)
+        end)
+    else
+        task.spawn(function()
+            pcall(function() HttpService:PostAsync(url, payload, Enum.HttpContentType.ApplicationJson) end)
+        end)
+    end
+end
+
+-- ============ ?????????? ?????? ============
+local sentData = { Shadow = false, Sukuna = false, Scroll = false, MatchEnd = false }
+
+task.spawn(function()
+    while task.wait(1) do
+        local GameGui = G:FindFirstChild("GameGui")
+        local EndScreen = GameGui and GameGui:FindFirstChild("EndScreen")
+
+        if EndScreen and EndScreen.Visible then
+            -- 1. ????????? ?????? ??? ?????????
+            local Content = EndScreen:FindFirstChild("Content")
+            local Title = Content and Content:FindFirstChild("Title")
+            
+            if Title and Title:IsA("TextLabel") and not sentData.MatchEnd then
+                if Title.Text == "VICTORY" then
+                    sentData.MatchEnd = true
+                    sendWebhook(URL_WIN, "?? Victory!", "**?????:** " .. P.Name .. "\n**?????????:** ??????!", 65280)
+                elseif Title.Text == "GAME OVER" then
+                    sentData.MatchEnd = true
+                    sendWebhook(URL_LOSE, "?? Game Over", "**?????:** " .. P.Name .. "\n**?????????:** ?????????.", 16711680)
+                end
+            end
+
+            -- 2. ????????? ???????? ????????
+            local Rewards = EndScreen:FindFirstChild("Rewards")
+            local Dropped = Rewards and Rewards:FindFirstChild("DroppedTower")
+
+            if Dropped then
+                local Shadow = Dropped:FindFirstChild("ShadowSorcerer")
+                if Shadow and Shadow.Visible and not sentData.Shadow then
+                    sentData.Shadow = true
+                    sendWebhook(URL_SHADOW, "?? ????: Shadow Sorcerer", "**?????:** " .. P.Name .. "\n**??????:** Shadow Sorcerer", 10181046)
+                end
+
+                local Sukuna = Dropped:FindFirstChild("SukunaFinger")
+                if Sukuna and Sukuna.Visible and not sentData.Sukuna then
+                    sentData.Sukuna = true
+                    sendWebhook(URL_SUKUNA, "?? ????: Sukuna Finger", "**?????:** " .. P.Name .. "\n**??????:** Sukuna Finger", 15158332)
+                end
+
+                local Scroll = Dropped:FindFirstChild("AnniversaryScroll")
+                if Scroll and Scroll.Visible and not sentData.Scroll then
+                    sentData.Scroll = true
+                    sendWebhook(URL_SCROLL, "?? ????: Anniversary Scroll", "**?????:** " .. P.Name .. "\n**??????:** Anniversary Scroll", 16776960)
+                end
+            end
+        else
+            -- ???? ????? ????????, ?????????? ????? ??? ?????????? ?????
+            sentData = { Shadow = false, Sukuna = false, Scroll = false, MatchEnd = false }
+        end
+    end
+end)
+
+-- ============ ????-??? (??????? ??????) ============
+local sg = Instance.new("ScreenGui")
+sg.Name = "DropLoggerUI"
+sg.ResetOnSpawn = false
+sg.Parent = G
+
+local btn = Instance.new("TextButton")
+btn.Size = UDim2.new(0, 30, 0, 30)
+btn.Position = UDim2.new(0, 20, 1, -60) -- ????? ?????
+btn.BackgroundColor3 = Color3.fromRGB(50, 255, 50)
+btn.Text = ""
+btn.Parent = sg
+Instance.new("UICorner", btn).CornerRadius = UDim.new(1, 0)
+Instance.new("UIStroke", btn).Color = Color3.fromRGB(200, 255, 200)
+
+btn.MouseButton1Click:Connect(function()
+    sg:Destroy() -- ??????? ??????? ??????, ?????? ?????????? ????????
+end)
