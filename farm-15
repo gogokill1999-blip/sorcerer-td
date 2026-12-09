@@ -1,16 +1,7 @@
 -- ============================================================
--- Sorcerer TD | Premium Hub v8.5 (Compact Tabs + Fixed AFK)
+-- Sorcerer TD | Premium Squad Hub v2.0 (Tabs + Auto-Exit Fix)
 -- ============================================================
-local Players = game:GetService("Players")
-local Workspace = game:GetService("Workspace")
-local UserInputService = game:GetService("UserInputService")
-local ReplicatedStorage = game:GetService("ReplicatedStorage")
-local HttpService = game:GetService("HttpService")
-local TweenService = game:GetService("TweenService")
-local VirtualInputManager = game:GetService("VirtualInputManager")
-local LocalPlayer = Players.LocalPlayer
-
-local SCRIPT_URL = "https://raw.githubusercontent.com/gogokill1999-blip/sorcerer-td/refs/heads/main/farm-15"
+local SCRIPT_URL = "https://raw.githubusercontent.com/gogokill1999-blip/sorcerer-td/refs/heads/main/farm-15" 
 
 pcall(function()
     if queue_on_teleport then
@@ -18,17 +9,30 @@ pcall(function()
     end
 end)
 
+local Players = game:GetService("Players")
+local Workspace = game:GetService("Workspace")
+local ReplicatedStorage = game:GetService("ReplicatedStorage")
+local UserInputService = game:GetService("UserInputService")
+local HttpService = game:GetService("HttpService")
+local TweenService = game:GetService("TweenService")
+local Lighting = game:GetService("Lighting")
+local VirtualUser = game:GetService("VirtualUser")
+local LocalPlayer = Players.LocalPlayer
+local G = LocalPlayer:WaitForChild("PlayerGui")
+local RS = ReplicatedStorage
+
 -- ============ УМНЫЙ ПОИСК РЕМОУТОВ ============
 local function getRemote(...)
-    local cur = ReplicatedStorage
+    local cur = RS
     for _, name in ipairs({...}) do
         cur = cur:FindFirstChild(name)
         if not cur then return nil end
     end
     return cur
 end
+
 local function findRemote(name, cls)
-    for _, obj in ipairs(ReplicatedStorage:GetDescendants()) do
+    for _, obj in ipairs(RS:GetDescendants()) do
         if obj.Name == name and (not cls or obj:IsA(cls)) then return obj end
     end
     return nil
@@ -59,7 +63,8 @@ local DefaultSettings = {
     SquadAutoStart = false,
     AutoLeaveState = false, AutoPlayState = false, AntiAFK = true,
     FPSBoost = false,
-    Loadouts = {{}, {}, {}} 
+    Loadouts = {{}, {}, {}},
+    Scale = 1, PosX = 0.5, PosXOffset = -270, PosY = 0.5, PosYOffset = -220
 }
 local Settings = {}
 for k, v in pairs(DefaultSettings) do Settings[k] = v end
@@ -84,10 +89,6 @@ local function tp(pos)
     end 
 end
 
-local function isInLobby()
-    return (Workspace:FindFirstChild("DisasterEntry") or Workspace:FindFirstChild("PinataTeleporters") or Workspace:FindFirstChild("CullingEntry") or Workspace:FindFirstChild("Teleporter")) ~= nil
-end
-
 local El = {
     [1] = {Vector3.new(-322, 17, 2984), Vector3.new(-361, 17, 3025)},
     [2] = {Vector3.new(-346, 17, 2960), Vector3.new(-386, 17, 2998)},
@@ -100,7 +101,6 @@ local loadoutStatusLabel = nil
 local function SaveLoadout(index)
     if loadoutStatusLabel then loadoutStatusLabel.Text = "Получаю данные..." end
     refreshData() 
-    
     if not CachedData or not CachedData.Towers then return end
     
     local equippedSlots = {}
@@ -126,7 +126,6 @@ end
 local function LoadLoadout(index)
     if loadoutStatusLabel then loadoutStatusLabel.Text = "Обновляю данные..." end
     refreshData() 
-    
     if not CachedData or not CachedData.Towers then return end
     
     local savedSlots = Settings.Loadouts[index]
@@ -160,7 +159,6 @@ local function LoadLoadout(index)
         
         task.wait(0.5)
         refreshData()
-        
         if loadoutStatusLabel then loadoutStatusLabel.Text = "Набор " .. index .. " успешно надет!" end
         task.delay(3, function()
             if loadoutStatusLabel then loadoutStatusLabel.Text = "Ожидание..." end
@@ -193,12 +191,6 @@ local function RunSquad()
             end
             
             if allHere then
-                if not isInLobby() then
-                    if squadStatusLabel then squadStatusLabel.Text = "В матче (ожидание лобби)..." end
-                    task.wait(5)
-                    continue
-                end
-
                 if squadStatusLabel then squadStatusLabel.Text = "Все на месте! Жду 10 сек..." end
                 task.wait(10) 
                 if not isSquadRunning then return end
@@ -292,7 +284,7 @@ local function RunSquad()
                     
                     while isSquadRunning do
                         task.wait(0.5)
-                        local currentTM = G:FindFirstChild("Story") and G.Story:FindFirstChild("TeleMenu")
+                        local currentTM = G:FindFirstChild("Story") and G:Story:FindFirstChild("TeleMenu")
                         if not currentTM or not currentTM.Visible then break end
                         
                         local currentStart = currentTM:FindFirstChild("Start")
@@ -349,12 +341,6 @@ local function RunSquad()
         local lastAttempt = 0
 
         while isSquadRunning do
-            if not isInLobby() then
-                if squadStatusLabel then squadStatusLabel.Text = "В матче (ожидание лобби)..." end
-                task.wait(5)
-                continue
-            end
-
             task.wait(0.25)
             local host = Players:FindFirstChild(hostName)
             
@@ -473,71 +459,64 @@ local function DisableFPSBoost()
     end
 end
 
--- ============ UI (COMPACT & TABS) ============
+-- ============ UI CORE ============
 local ScreenGui = Instance.new("ScreenGui")
 ScreenGui.Name = "SorcererSquad_Hub"
 ScreenGui.ResetOnSpawn = false
-ScreenGui.Parent = LocalPlayer:WaitForChild("PlayerGui")
+ScreenGui.IgnoreGuiInset = true
+ScreenGui.DisplayOrder = 999
+ScreenGui.Parent = G
 
 local MainFrame = Instance.new("Frame")
-MainFrame.Size = UDim2.new(0, 460, 0, 360) -- Компактный размер
-MainFrame.Position = UDim2.new(0.5, -230, 0.5, -180)
+MainFrame.Size = UDim2.new(0, 540, 0, 440)
+MainFrame.Position = UDim2.new(Settings.PosX, Settings.PosXOffset, Settings.PosY, Settings.PosYOffset)
 MainFrame.BackgroundColor3 = Color3.fromRGB(15, 15, 22)
 MainFrame.Active = true
 MainFrame.Parent = ScreenGui
-Instance.new("UICorner", MainFrame).CornerRadius = UDim.new(0, 12)
+Instance.new("UICorner", MainFrame).CornerRadius = UDim.new(0, 10)
 Instance.new("UIStroke", MainFrame).Color = Color3.fromRGB(120, 80, 255)
 MainFrame.ClipsDescendants = true
 
+-- Авто-масштаб
 local UIScale = Instance.new("UIScale")
 UIScale.Parent = MainFrame
-
 local function getResponsiveScale()
     local cam = workspace.CurrentCamera
-    if not cam then return 1 end
+    if not cam then return Settings.Scale or 1 end
     local vp = cam.ViewportSize
-    if vp.X < 10 or vp.Y < 10 then return 1 end
-    local fitW = (vp.X - 20) / 460
-    local fitH = (vp.Y - 20) / 360
-    return math.max(0.4, math.min(1, fitW, fitH))
+    if vp.X < 10 or vp.Y < 10 then return Settings.Scale or 1 end
+    local fitW = (vp.X - 20) / 540
+    local fitH = (vp.Y - 20) / 440
+    return math.max(0.4, math.min(Settings.Scale or 1, fitW, fitH))
 end
-
 local function updateResponsive()
-    if not UIScale then return end
     UIScale.Scale = getResponsiveScale()
 end
-
 task.defer(updateResponsive)
 task.spawn(function()
-    while true do
-        local cam = workspace.CurrentCamera
-        if cam then
-            cam:GetPropertyChangedSignal("ViewportSize"):Connect(updateResponsive)
-            break
-        end
-        task.wait(0.5)
-    end
+    local cam = workspace.CurrentCamera
+    if cam then cam:GetPropertyChangedSignal("ViewportSize"):Connect(updateResponsive) end
 end)
 
 local TopBar = Instance.new("Frame", MainFrame)
-TopBar.Size = UDim2.new(1, 0, 0, 35)
+TopBar.Size = UDim2.new(1, 0, 0, 45)
 TopBar.BackgroundColor3 = Color3.fromRGB(25, 25, 35)
 TopBar.BorderSizePixel = 0
-Instance.new("UICorner", TopBar).CornerRadius = UDim.new(0, 12)
+Instance.new("UICorner", TopBar).CornerRadius = UDim.new(0, 10)
 
 local Title = Instance.new("TextLabel", TopBar)
-Title.Size = UDim2.new(1, -80, 1, 0)
-Title.Position = UDim2.new(0, 15, 0, 0)
+Title.Size = UDim2.new(1, -100, 1, 0)
+Title.Position = UDim2.new(0, 20, 0, 0)
 Title.BackgroundTransparency = 1
-Title.Text = "Squad Hub | Premium"
+Title.Text = "Sorcerer Squad | v2.0"
 Title.TextColor3 = Color3.fromRGB(200, 180, 255)
 Title.Font = Enum.Font.GothamBold
-Title.TextSize = 13
+Title.TextSize = 16
 Title.TextXAlignment = Enum.TextXAlignment.Left
 
 local MinBtn = Instance.new("TextButton", TopBar)
-MinBtn.Size = UDim2.new(0, 25, 0, 25)
-MinBtn.Position = UDim2.new(1, -60, 0, 5)
+MinBtn.Size = UDim2.new(0, 30, 0, 30)
+MinBtn.Position = UDim2.new(1, -75, 0, 7)
 MinBtn.BackgroundColor3 = Color3.fromRGB(50, 50, 70)
 MinBtn.Text = "—"
 MinBtn.TextColor3 = Color3.fromRGB(200, 200, 200)
@@ -545,8 +524,8 @@ MinBtn.Font = Enum.Font.GothamBold
 Instance.new("UICorner", MinBtn).CornerRadius = UDim.new(0, 6)
 
 local CloseBtn = Instance.new("TextButton", TopBar)
-CloseBtn.Size = UDim2.new(0, 25, 0, 25)
-CloseBtn.Position = UDim2.new(1, -30, 0, 5)
+CloseBtn.Size = UDim2.new(0, 30, 0, 30)
+CloseBtn.Position = UDim2.new(1, -40, 0, 7)
 CloseBtn.BackgroundColor3 = Color3.fromRGB(200, 50, 50)
 CloseBtn.Text = "X"
 CloseBtn.TextColor3 = Color3.fromRGB(255, 255, 255)
@@ -554,33 +533,34 @@ CloseBtn.Font = Enum.Font.GothamBold
 Instance.new("UICorner", CloseBtn).CornerRadius = UDim.new(0, 6)
 
 local Sidebar = Instance.new("Frame", MainFrame)
-Sidebar.Size = UDim2.new(0, 110, 1, -45)
-Sidebar.Position = UDim2.new(0, 10, 0, 40)
+Sidebar.Size = UDim2.new(0, 130, 1, -60)
+Sidebar.Position = UDim2.new(0, 10, 0, 50)
 Sidebar.BackgroundColor3 = Color3.fromRGB(25, 25, 35)
 Sidebar.BackgroundTransparency = 0.3
 Sidebar.BorderSizePixel = 0
 Instance.new("UICorner", Sidebar).CornerRadius = UDim.new(0, 8)
 
 local ContentArea = Instance.new("Frame", MainFrame)
-ContentArea.Size = UDim2.new(1, -130, 1, -50)
-ContentArea.Position = UDim2.new(0, 125, 0, 40)
+ContentArea.Size = UDim2.new(1, -155, 1, -65)
+ContentArea.Position = UDim2.new(0, 145, 0, 50)
 ContentArea.BackgroundTransparency = 1
 
 local Tabs, TabButtons, CurrentTab = {}, {}, nil
+
 local function createTab(name)
     local Page = Instance.new("ScrollingFrame")
     Page.Size = UDim2.new(1, 0, 1, 0)
     Page.BackgroundTransparency = 1
     Page.BorderSizePixel = 0
     Page.ScrollBarThickness = 2
-    Page.ScrollBarImageColor3 = Color3.fromRGB(100, 70, 200)
+    Page.ScrollBarImageColor3 = Color3.fromRGB(120, 80, 255)
     Page.Visible = false
     Page.CanvasSize = UDim2.new(0, 0, 0, 0)
     Page.AutomaticCanvasSize = Enum.AutomaticSize.Y
     Page.Parent = ContentArea
     local L = Instance.new("UIListLayout")
     L.SortOrder = Enum.SortOrder.LayoutOrder
-    L.Padding = UDim.new(0, 6)
+    L.Padding = UDim.new(0, 8)
     L.Parent = Page
     Tabs[name] = Page
 end
@@ -601,18 +581,18 @@ end
 
 local function addTabButton(name)
     local btn = Instance.new("TextButton")
-    btn.Size = UDim2.new(1, -10, 0, 25)
+    btn.Size = UDim2.new(1, -10, 0, 30)
     btn.BackgroundColor3 = Color3.fromRGB(25, 25, 35)
     btn.Text = name
     btn.TextColor3 = Color3.fromRGB(150, 150, 160)
     btn.Font = Enum.Font.GothamBold
-    btn.TextSize = 11
+    btn.TextSize = 12
     btn.Parent = Sidebar
     local L = Sidebar:FindFirstChildOfClass("UIListLayout")
     if not L then
         L = Instance.new("UIListLayout")
         L.SortOrder = Enum.SortOrder.LayoutOrder
-        L.Padding = UDim.new(0, 2)
+        L.Padding = UDim.new(0, 4)
         L.Parent = Sidebar
     end
     btn.LayoutOrder = #TabButtons + 1
@@ -624,156 +604,256 @@ local function addTabButton(name)
 end
 
 local function createCard(parent, title, height)
-    local Card = Instance.new("Frame", parent)
+    local Card = Instance.new("Frame")
     Card.Size = UDim2.new(1, -10, 0, height)
-    Card.BackgroundColor3 = Color3.fromRGB(35, 35, 50)
-    Card.BackgroundTransparency = 0.2
+    Card.BackgroundColor3 = Color3.fromRGB(25, 25, 35)
     Card.BorderSizePixel = 0
+    Card.Parent = parent
     Instance.new("UICorner", Card).CornerRadius = UDim.new(0, 8)
-    Instance.new("UIStroke", Card).Color = Color3.fromRGB(70, 70, 100)
-    local Lbl = Instance.new("TextLabel", Card)
-    Lbl.Size = UDim2.new(1, -20, 0, 20)
+    Instance.new("UIStroke", Card).Color = Color3.fromRGB(60, 60, 90)
+    local Lbl = Instance.new("TextLabel")
+    Lbl.Size = UDim2.new(1, -20, 0, 25)
     Lbl.Position = UDim2.new(0, 10, 0, 5)
     Lbl.BackgroundTransparency = 1
     Lbl.Text = title
     Lbl.TextColor3 = Color3.fromRGB(220, 220, 255)
     Lbl.Font = Enum.Font.GothamBold
-    Lbl.TextSize = 12
+    Lbl.TextSize = 13
     Lbl.TextXAlignment = Enum.TextXAlignment.Left
+    Lbl.Parent = Card
     return Card
 end
 
 local function createBtn(parent, text, pos, size, color)
     local b = Instance.new("TextButton", parent)
-    b.Size = size or UDim2.new(0, 100, 0, 24)
-    b.Position = pos or UDim2.new(0, 10, 0, 30)
-    b.BackgroundColor3 = color or Color3.fromRGB(55, 55, 75)
+    b.Size = size
+    b.Position = pos
+    b.BackgroundColor3 = color
     b.Text = text
     b.TextColor3 = Color3.fromRGB(255, 255, 255)
-    b.Font = Enum.Font.GothamMedium
-    b.TextSize = 11
+    b.Font = Enum.Font.GothamBold
+    b.TextSize = 12
     Instance.new("UICorner", b).CornerRadius = UDim.new(0, 6)
-    Instance.new("UIStroke", b).Color = Color3.fromRGB(80, 80, 110)
     b.MouseEnter:Connect(function() TweenService:Create(b, TweenInfo.new(0.2), {BackgroundTransparency = 0.2}):Play() end)
     b.MouseLeave:Connect(function() TweenService:Create(b, TweenInfo.new(0.2), {BackgroundTransparency = 0}):Play() end)
     return b
 end
 
--- ============ ТАБЫ ============
-addTabButton("Farm")
-addTabButton("Battle")
-addTabButton("Map")
+addTabButton("Squad")
+addTabButton("Loadouts")
 addTabButton("Settings")
 
--- ============ FARM TAB ============
-local farmPage = Tabs["Farm"]
-local pinataCard = createCard(farmPage, "Авто-Пеньята", 140)
-local pinataAutoState = Settings.PinataState
-local pinataBtn = createBtn(pinataCard, pinataAutoState and "ВКЛ" or "ВЫКЛ", UDim2.new(0, 10, 0, 25), UDim2.new(0, 100, 0, 24))
-pinataBtn.BackgroundColor3 = pinataAutoState and Color3.fromRGB(40, 150, 60) or Color3.fromRGB(150, 50, 50)
-pinataBtn.MouseButton1Click:Connect(function()
-    pinataAutoState = not pinataAutoState
-    Settings.PinataState = pinataAutoState
-    pinataBtn.Text = pinataAutoState and "ВКЛ" or "ВЫКЛ"
-    pinataBtn.BackgroundColor3 = pinataAutoState and Color3.fromRGB(40, 150, 60) or Color3.fromRGB(150, 50, 50)
-    saveSettings()
-end)
-local pinataStatus = Instance.new("TextLabel", pinataCard)
-pinataStatus.Size = UDim2.new(1, -120, 0, 16)
-pinataStatus.Position = UDim2.new(0, 115, 0, 28)
-pinataStatus.BackgroundTransparency = 1
-pinataStatus.Text = "Ожидание..."
-pinataStatus.TextColor3 = Color3.fromRGB(150, 200, 255)
-pinataStatus.Font = Enum.Font.GothamMedium
-pinataStatus.TextSize = 10
-pinataStatus.TextXAlignment = Enum.TextXAlignment.Left
+-- ============ TAB 1: SQUAD ============
+local squadPage = Tabs["Squad"]
+local SquadCard = createCard(squadPage, "Настройки группы", 195)
 
-local lootCard = createCard(farmPage, "Авто-Монеты", 70)
-local autoLootState = Settings.AutoCollectLoot
-local autoLootBtn = createBtn(lootCard, autoLootState and "ВКЛ" or "ВЫКЛ", UDim2.new(0, 10, 0, 25), UDim2.new(0, 80, 0, 24))
-autoLootBtn.BackgroundColor3 = autoLootState and Color3.fromRGB(40, 150, 60) or Color3.fromRGB(150, 50, 50)
-autoLootBtn.MouseButton1Click:Connect(function()
-    autoLootState = not autoLootState
-    Settings.AutoCollectLoot = autoLootState
-    autoLootBtn.Text = autoLootState and "ВКЛ" or "ВЫКЛ"
-    autoLootBtn.BackgroundColor3 = autoLootState and Color3.fromRGB(40, 150, 60) or Color3.fromRGB(150, 50, 50)
+for i = 1, 4 do
+    local box = Instance.new("TextBox", SquadCard)
+    box.Size = UDim2.new(0, 180, 0, 30)
+    box.Position = UDim2.new(0, 10 + ((i-1)%2)*190, 0, 35 + math.floor((i-1)/2)*40)
+    box.BackgroundColor3 = Color3.fromRGB(15, 15, 22)
+    box.Text = Settings.SquadPlayers[i]
+    box.PlaceholderText = "Игрок " .. i .. (i == 1 and " (Хост)" or "")
+    box.TextColor3 = Color3.fromRGB(255, 255, 255)
+    box.PlaceholderColor3 = Color3.fromRGB(100, 100, 120)
+    box.Font = Enum.Font.GothamMedium
+    box.TextSize = 13
+    Instance.new("UICorner", box).CornerRadius = UDim.new(0, 6)
+    box.FocusLost:Connect(function() Settings.SquadPlayers[i] = box.Text saveSettings() end)
+end
+
+local AutoStartBtn = createBtn(SquadCard, Settings.SquadAutoStart and "Авто-Старт: ВКЛ" or "Авто-Старт: ВЫКЛ", UDim2.new(0, 10, 0, 120), UDim2.new(0, 180, 0, 28), Settings.SquadAutoStart and Color3.fromRGB(50, 200, 100) or Color3.fromRGB(60, 60, 80))
+AutoStartBtn.MouseButton1Click:Connect(function()
+    Settings.SquadAutoStart = not Settings.SquadAutoStart
+    AutoStartBtn.Text = Settings.SquadAutoStart and "Авто-Старт: ВКЛ" or "Авто-Старт: ВЫКЛ"
+    AutoStartBtn.BackgroundColor3 = Settings.SquadAutoStart and Color3.fromRGB(50, 200, 100) or Color3.fromRGB(60, 60, 80)
     saveSettings()
 end)
 
-local afkExitCard = createCard(farmPage, "Выход из АФК", 70)
-local autoExitAFKState = Settings.AutoExitAFK
-local autoExitBtn = createBtn(afkExitCard, autoExitAFKState and "ВКЛ" or "ВЫКЛ", UDim2.new(0, 10, 0, 25), UDim2.new(0, 80, 0, 24))
-autoExitBtn.BackgroundColor3 = autoExitAFKState and Color3.fromRGB(40, 150, 60) or Color3.fromRGB(150, 50, 50)
-autoExitBtn.MouseButton1Click:Connect(function()
-    autoExitAFKState = not autoExitAFKState
-    Settings.AutoExitAFK = autoExitAFKState
-    autoExitBtn.Text = autoExitAFKState and "ВКЛ" or "ВЫКЛ"
-    autoExitBtn.BackgroundColor3 = autoExitAFKState and Color3.fromRGB(40, 150, 60) or Color3.fromRGB(150, 50, 50)
-    saveSettings()
-end)
+local StartBtn = createBtn(SquadCard, "Запустить Сквад", UDim2.new(0, 200, 0, 120), UDim2.new(0, 180, 0, 28), Color3.fromRGB(90, 60, 220))
+StartBtn.MouseButton1Click:Connect(function() task.spawn(RunSquad) end)
 
--- ============ BATTLE TAB ============
-local battlePage = Tabs["Battle"]
-local battleCard = createCard(battlePage, "Боевые механики", 180)
-local placeBtn = createBtn(battleCard, "Поставить 5 башен", UDim2.new(0, 10, 0, 30), UDim2.new(0, 150, 0, 24), Color3.fromRGB(40, 150, 60))
-local autoUpgState = Settings.AutoUpgrade
-local autoUpgBtn = createBtn(battleCard, autoUpgState and "ВКЛ" or "ВЫКЛ", UDim2.new(0, 10, 0, 65), UDim2.new(0, 80, 0, 24), autoUpgState and Color3.fromRGB(40, 150, 60) or Color3.fromRGB(150, 50, 50))
-autoUpgBtn.MouseButton1Click:Connect(function()
-    autoUpgState = not autoUpgState
-    Settings.AutoUpgrade = autoUpgState
-    autoUpgBtn.Text = autoUpgState and "ВКЛ" or "ВЫКЛ"
-    autoUpgBtn.BackgroundColor3 = autoUpgState and Color3.fromRGB(40, 150, 60) or Color3.fromRGB(150, 50, 50)
-    saveSettings()
-end)
-local sellAllBtn = createBtn(battleCard, "Продать все", UDim2.new(0, 10, 0, 100), UDim2.new(0, 100, 0, 24), Color3.fromRGB(200, 50, 50))
+squadStatusLabel = Instance.new("TextLabel", SquadCard)
+squadStatusLabel.Size = UDim2.new(1, -20, 0, 20)
+squadStatusLabel.Position = UDim2.new(0, 10, 0, 160)
+squadStatusLabel.BackgroundTransparency = 1
+squadStatusLabel.Text = "Ожидание..."
+squadStatusLabel.TextColor3 = Color3.fromRGB(150, 200, 255)
+squadStatusLabel.Font = Enum.Font.GothamMedium
+squadStatusLabel.TextSize = 12
+squadStatusLabel.TextXAlignment = Enum.TextXAlignment.Left
 
--- ============ MAP TAB ============
-local mapPage = Tabs["Map"]
-local serverCard = createCard(mapPage, "Поиск сервера", 80)
-local srv15Btn = createBtn(serverCard, "15+", UDim2.new(0, 10, 0, 25), UDim2.new(0, 60, 0, 24))
-local srv20Btn = createBtn(serverCard, "20+", UDim2.new(0, 80, 0, 25), UDim2.new(0, 60, 0, 24))
-local srv25Btn = createBtn(serverCard, "25+", UDim2.new(0, 150, 0, 25), UDim2.new(0, 60, 0, 24))
+-- ============ TAB 2: LOADOUTS ============
+local loadoutPage = Tabs["Loadouts"]
+local LoadoutCard = createCard(loadoutPage, "Быстрые наборы (Loadouts)", 160)
 
-local postMatchCard = createCard(mapPage, "После матча", 80)
-local autoLeaveState = Settings.AutoLeaveState
-local autoLeaveBtn = createBtn(postMatchCard, autoLeaveState and "Выход: ВКЛ" or "Выход: ВЫКЛ", UDim2.new(0, 10, 0, 25), UDim2.new(0, 100, 0, 24), autoLeaveState and Color3.fromRGB(40, 150, 60) or Color3.fromRGB(150, 50, 50))
-autoLeaveBtn.MouseButton1Click:Connect(function()
-    autoLeaveState = not autoLeaveState
-    Settings.AutoLeaveState = autoLeaveState
-    autoLeaveBtn.Text = autoLeaveState and "Выход: ВКЛ" or "Выход: ВЫКЛ"
-    autoLeaveBtn.BackgroundColor3 = autoLeaveState and Color3.fromRGB(40, 150, 60) or Color3.fromRGB(150, 50, 50)
-    saveSettings()
-end)
-local autoPlayState = Settings.AutoPlayState
-local autoPlayBtn = createBtn(postMatchCard, autoPlayState and "Плей: ВКЛ" or "Плей: ВЫКЛ", UDim2.new(0, 120, 0, 25), UDim2.new(0, 100, 0, 24), autoPlayState and Color3.fromRGB(40, 150, 60) or Color3.fromRGB(150, 50, 50))
-autoPlayBtn.MouseButton1Click:Connect(function()
-    autoPlayState = not autoPlayState
-    Settings.AutoPlayState = autoPlayState
-    autoPlayBtn.Text = autoPlayState and "Плей: ВКЛ" or "Плей: ВЫКЛ"
-    autoPlayBtn.BackgroundColor3 = autoPlayState and Color3.fromRGB(40, 150, 60) or Color3.fromRGB(150, 50, 50)
-    saveSettings()
-end)
+for i = 1, 3 do
+    local saveBtn = createBtn(LoadoutCard, "Сохранить "..i, UDim2.new(0, 10, 0, 25 + i*30), UDim2.new(0, 140, 0, 25), Color3.fromRGB(60, 60, 80))
+    local loadBtn = createBtn(LoadoutCard, "Надеть "..i, UDim2.new(0, 160, 0, 25 + i*30), UDim2.new(0, 140, 0, 25), Color3.fromRGB(40, 150, 60))
+    saveBtn.MouseButton1Click:Connect(function() SaveLoadout(i) end)
+    loadBtn.MouseButton1Click:Connect(function() LoadLoadout(i) end)
+end
 
--- ============ SETTINGS TAB ============
+loadoutStatusLabel = Instance.new("TextLabel", LoadoutCard)
+loadoutStatusLabel.Size = UDim2.new(1, -20, 0, 20)
+loadoutStatusLabel.Position = UDim2.new(0, 10, 0, 130)
+loadoutStatusLabel.BackgroundTransparency = 1
+loadoutStatusLabel.Text = "Ожидание..."
+loadoutStatusLabel.TextColor3 = Color3.fromRGB(150, 200, 255)
+loadoutStatusLabel.Font = Enum.Font.GothamMedium
+loadoutStatusLabel.TextSize = 11
+loadoutStatusLabel.TextXAlignment = Enum.TextXAlignment.Left
+
+-- ============ TAB 3: SETTINGS & QOL ============
 local settingsPage = Tabs["Settings"]
-local settingsCard = createCard(settingsPage, "Настройки", 120)
-local antiAfkBtn = createBtn(settingsCard, "Anti-AFK: "..(Settings.AntiAFK and "ВКЛ" or "ВЫКЛ"), UDim2.new(0, 10, 0, 30), UDim2.new(0, 120, 0, 24), Settings.AntiAFK and Color3.fromRGB(40, 150, 60) or Color3.fromRGB(150, 50, 50))
-antiAfkBtn.MouseButton1Click:Connect(function()
-    Settings.AntiAFK = not Settings.AntiAFK
-    antiAfkBtn.Text = "Anti-AFK: "..(Settings.AntiAFK and "ВКЛ" or "ВЫКЛ")
-    antiAfkBtn.BackgroundColor3 = Settings.AntiAFK and Color3.fromRGB(40, 150, 60) or Color3.fromRGB(150, 50, 50)
-    saveSettings()
-end)
-local fpsBtn = createBtn(settingsCard, "FPS Boost: "..(Settings.FPSBoost and "ВКЛ" or "ВЫКЛ"), UDim2.new(0, 10, 0, 65), UDim2.new(0, 120, 0, 24), Settings.FPSBoost and Color3.fromRGB(40, 150, 60) or Color3.fromRGB(150, 50, 50))
-fpsBtn.MouseButton1Click:Connect(function()
+local QoLCard = createCard(settingsPage, "Механики и FPS Boost", 170)
+
+local FPSBtn = createBtn(QoLCard, "FPS Boost: "..(Settings.FPSBoost and "ВКЛ" or "ВЫКЛ"), UDim2.new(0, 10, 0, 35), UDim2.new(0, 160, 0, 28), Settings.FPSBoost and Color3.fromRGB(50, 200, 100) or Color3.fromRGB(60, 60, 80))
+FPSBtn.MouseButton1Click:Connect(function()
     Settings.FPSBoost = not Settings.FPSBoost
-    fpsBtn.Text = "FPS Boost: "..(Settings.FPSBoost and "ВКЛ" or "ВЫКЛ")
-    fpsBtn.BackgroundColor3 = Settings.FPSBoost and Color3.fromRGB(40, 150, 60) or Color3.fromRGB(150, 50, 50)
+    FPSBtn.Text = "FPS Boost: "..(Settings.FPSBoost and "ВКЛ" or "ВЫКЛ")
+    FPSBtn.BackgroundColor3 = Settings.FPSBoost and Color3.fromRGB(50, 200, 100) or Color3.fromRGB(60, 60, 80)
     if Settings.FPSBoost then EnableFPSBoost() else DisableFPSBoost() end
     saveSettings()
 end)
 
+local AutoLeaveBtn = createBtn(QoLCard, "Авто-Выход: "..(Settings.AutoLeaveState and "ВКЛ" or "ВЫКЛ"), UDim2.new(0, 180, 0, 35), UDim2.new(0, 160, 0, 28), Settings.AutoLeaveState and Color3.fromRGB(50, 200, 100) or Color3.fromRGB(60, 60, 80))
+AutoLeaveBtn.MouseButton1Click:Connect(function()
+    Settings.AutoLeaveState = not Settings.AutoLeaveState
+    AutoLeaveBtn.Text = "Авто-Выход: "..(Settings.AutoLeaveState and "ВКЛ" or "ВЫКЛ")
+    AutoLeaveBtn.BackgroundColor3 = Settings.AutoLeaveState and Color3.fromRGB(50, 200, 100) or Color3.fromRGB(60, 60, 80)
+    saveSettings()
+end)
+
+local AutoPlayBtn = createBtn(QoLCard, "Авто-Плей: "..(Settings.AutoPlayState and "ВКЛ" or "ВЫКЛ"), UDim2.new(0, 10, 0, 75), UDim2.new(0, 160, 0, 28), Settings.AutoPlayState and Color3.fromRGB(50, 200, 100) or Color3.fromRGB(60, 60, 80))
+AutoPlayBtn.MouseButton1Click:Connect(function()
+    Settings.AutoPlayState = not Settings.AutoPlayState
+    AutoPlayBtn.Text = "Авто-Плей: "..(Settings.AutoPlayState and "ВКЛ" or "ВЫКЛ")
+    AutoPlayBtn.BackgroundColor3 = Settings.AutoPlayState and Color3.fromRGB(50, 200, 100) or Color3.fromRGB(60, 60, 80)
+    saveSettings()
+end)
+
+local AntiAFKBtn = createBtn(QoLCard, "Anti-AFK: "..(Settings.AntiAFK and "ВКЛ" or "ВЫКЛ"), UDim2.new(0, 180, 0, 75), UDim2.new(0, 160, 0, 28), Settings.AntiAFK and Color3.fromRGB(50, 200, 100) or Color3.fromRGB(60, 60, 80))
+AntiAFKBtn.MouseButton1Click:Connect(function()
+    Settings.AntiAFK = not Settings.AntiAFK
+    AntiAFKBtn.Text = "Anti-AFK: "..(Settings.AntiAFK and "ВКЛ" or "ВЫКЛ")
+    AntiAFKBtn.BackgroundColor3 = Settings.AntiAFK and Color3.fromRGB(50, 200, 100) or Color3.fromRGB(60, 60, 80)
+    saveSettings()
+end)
+
+local ScaleCard = createCard(settingsPage, "Масштаб UI", 80)
+local scaleLabel = Instance.new("TextLabel", ScaleCard)
+scaleLabel.Size = UDim2.new(1, -20, 0, 20)
+scaleLabel.Position = UDim2.new(0, 10, 0, 35)
+scaleLabel.BackgroundTransparency = 1
+scaleLabel.Text = "Размер: " .. tostring(math.floor(Settings.Scale * 100)) .. "%"
+scaleLabel.TextColor3 = Color3.fromRGB(200, 200, 255)
+scaleLabel.Font = Enum.Font.GothamMedium
+scaleLabel.TextSize = 12
+
+local minusBtn = createBtn(ScaleCard, "-", UDim2.new(0, 200, 0, 30), UDim2.new(0, 35, 0, 28), Color3.fromRGB(60, 60, 80))
+local plusBtn = createBtn(ScaleCard, "+", UDim2.new(0, 245, 0, 30), UDim2.new(0, 35, 0, 28), Color3.fromRGB(60, 60, 80))
+
+local function updateScale()
+    scaleLabel.Text = "Размер: " .. tostring(math.floor(Settings.Scale * 100)) .. "%"
+    updateResponsive()
+    saveSettings()
+end
+minusBtn.MouseButton1Click:Connect(function() if Settings.Scale > 0.6 then Settings.Scale = Settings.Scale - 0.1; updateScale() end end)
+plusBtn.MouseButton1Click:Connect(function() if Settings.Scale < 1.5 then Settings.Scale = Settings.Scale + 0.1; updateScale() end end)
+
 if Settings.FPSBoost then task.spawn(EnableFPSBoost) end
+
+-- ============ УЛУЧШЕННЫЙ АВТО-ВЫХОД (ИЗ v8.3) ============
+local MatchEnded = false
+
+local function forceClick(btn)
+    if not btn then return end
+    if firesignal then
+        pcall(firesignal, btn.MouseButton1Click)
+        pcall(firesignal, btn.Activated)
+    end
+    if getconnections then
+        local conns = getconnections(btn.MouseButton1Click)
+        for _, c in ipairs(conns) do pcall(c.Fire) end
+    end
+    pcall(function() btn:Click() end)
+end
+
+local function handleMatchEnd()
+    if MatchEnded then return end
+    MatchEnded = true
+    
+    task.spawn(function()
+        local endScreen = nil
+        for i = 1, 10 do
+            local gameGui = G:FindFirstChild("GameGui")
+            endScreen = gameGui and gameGui:FindFirstChild("EndScreen")
+            if endScreen and endScreen.Visible then break end
+            task.wait(1)
+        end
+
+        if not endScreen or not endScreen.Visible then MatchEnded = false return end
+        task.wait(1.5)
+
+        if Settings.AutoPlayState and not Settings.AutoLeaveState then
+            local replayBtn = endScreen:FindFirstChild("Replay", true)
+            if replayBtn then
+                for i = 1, 5 do
+                    forceClick(replayBtn)
+                    task.wait(0.5)
+                    if not endScreen.Visible then break end
+                end
+                task.wait(5)
+                MatchEnded = false
+                return
+            end
+        end
+
+        if Settings.AutoLeaveState then
+            local exitBtn = endScreen:FindFirstChild("Exit", true)
+            if exitBtn then
+                for i = 1, 5 do
+                    forceClick(exitBtn)
+                    task.wait(0.5)
+                    if not endScreen.Visible then break end
+                end
+            end
+
+            task.wait(5)
+            
+            if Settings.AutoPlayState then
+                local mapEntry = Workspace:FindFirstChild("DisasterEntry") or Workspace:FindFirstChild("CullingEntry") or Workspace:FindFirstChild("EndlessGauntlet")
+                if mapEntry then
+                    local part = mapEntry:FindFirstChildWhichIsA("BasePart")
+                    local prompt = mapEntry:FindFirstChildWhichIsA("ProximityPrompt", true)
+                    if part then
+                        tp(part.Position)
+                        task.wait(1)
+                        if prompt then
+                            pcall(function() prompt:InputHoldBegin(); task.wait(1.5); prompt:InputHoldEnd() end)
+                            if fireproximityprompt then pcall(fireproximityprompt, prompt) end
+                        end
+                    end
+                end
+            end
+        end
+        
+        task.wait(3)
+        MatchEnded = false
+    end)
+end
+
+task.spawn(function()
+    while task.wait(1) do
+        if MatchEnded then continue end
+        local gameGui = G:FindFirstChild("GameGui")
+        if gameGui then
+            local endScreen = gameGui:FindFirstChild("EndScreen")
+            if endScreen and endScreen.Visible then handleMatchEnd() end
+        end
+    end
+end)
 
 -- ============ ФОНОВЫЕ ПРОЦЕССЫ ============
 LocalPlayer.Idled:Connect(function()
@@ -790,98 +870,25 @@ LocalPlayer.CharacterAdded:Connect(function()
     end
 end)
 
--- ============ НАДЕЖНЫЙ ВЫХОД ИЗ АФК/МАТЧА ============
-local function robustClick(btn)
-    if not btn then return false end
-    if firesignal then pcall(firesignal, btn.MouseButton1Click) end
-    if getconnections then
-        local conns = getconnections(btn.MouseButton1Click)
-        for _, c in ipairs(conns) do pcall(c.Fire) end
-    end
-    pcall(function() btn:Click() end)
-    if VirtualInputManager and btn.Visible then
-        local absPos = btn.AbsolutePosition
-        local absSize = btn.AbsoluteSize
-        local x, y = absPos.X + absSize.X / 2, absPos.Y + absSize.Y / 2
-        VirtualInputManager:SendMouseButtonEvent(x, y, 0, true, game, 1)
-        task.wait(0.05)
-        VirtualInputManager:SendMouseButtonEvent(x, y, 0, false, game, 1)
-    end
-    return true
-end
-
-local function exitAFKZone()
-    local pg = LocalPlayer:FindFirstChild("PlayerGui")
-    if not pg then return false end
-    local sg = pg:FindFirstChild("ScreenGui")
-    if not sg then return false end
-    local did = false
-    -- Ищем кнопку выхода во всех фреймах
-    for _, obj in ipairs(sg:GetDescendants()) do
-        if obj.Name == "Exit" and obj:IsA("GuiButton") and obj.Visible then
-            if robustClick(obj) then did = true end
-        end
-    end
-    return did
-end
-_G.exitAFKZone = exitAFKZone
-
--- Мониторинг АФК-зоны
-task.spawn(function()
-    while task.wait(1) do
-        if Settings.AutoExitAFK then
-            local pg = LocalPlayer:FindFirstChild("PlayerGui")
-            local sg = pg and pg:FindFirstChild("ScreenGui")
-            if sg then
-                local hasExit = sg:FindFirstChild("Frame") and sg.Frame:FindFirstChild("Exit", true)
-                             or sg:FindFirstChild("Frame2") and sg.Frame2:FindFirstChild("Exit", true)
-                if hasExit then
-                    exitAFKZone()
-                    task.wait(2)
-                end
-            end
-        end
-    end
-end)
-
--- ============ МОНИТОРИНГ КОНЦА МАТЧА ============
-local matchEnded = false
-task.spawn(function()
-    while task.wait(1) do
-        if matchEnded then continue end
-        local gg = LocalPlayer.PlayerGui:FindFirstChild("GameGui")
-        local es = gg and gg:FindFirstChild("EndScreen")
-        if es and es.Visible then
-            matchEnded = true
-            task.spawn(function()
-                task.wait(1.5)
-                if Settings.AutoPlayState and not Settings.AutoLeaveState then
-                    local rb = es:FindFirstChild("Replay", true)
-                    if rb then robustClick(rb) end
-                elseif Settings.AutoLeaveState then
-                    local eb = es:FindFirstChild("Exit", true)
-                    if eb then robustClick(eb) else if R.Leave then R.Leave:FireServer() end end
-                end
-                task.wait(5)
-                matchEnded = false
-            end)
-        end
-    end
-end)
-
--- ============ АВТО-СТАРТ СКВАДА ============
 task.spawn(function()
     task.wait(3) 
     if Settings.SquadAutoStart then RunSquad() end
 end)
 
--- ============ ПЕРЕТАСКИВАНИЕ И СВОРАЧИВАНИЕ ============
+-- ============ ПЕРЕТАСКИВАНИЕ ============
 local dragging, dragInput, dragStart, startPos
 TopBar.InputBegan:Connect(function(input)
     if input.UserInputType == Enum.UserInputType.MouseButton1 or input.UserInputType == Enum.UserInputType.Touch then
         dragging = true dragStart = input.Position startPos = MainFrame.Position
         input.Changed:Connect(function()
-            if input.UserInputState == Enum.UserInputState.End then dragging = false end
+            if input.UserInputState == Enum.UserInputState.End then 
+                dragging = false 
+                Settings.PosX = MainFrame.Position.X.Scale
+                Settings.PosXOffset = MainFrame.Position.X.Offset
+                Settings.PosY = MainFrame.Position.Y.Scale
+                Settings.PosYOffset = MainFrame.Position.Y.Offset
+                saveSettings()
+            end
         end)
     end
 end)
@@ -895,46 +902,27 @@ UserInputService.InputChanged:Connect(function(input)
     end
 end)
 
-local isMinimized = false
 local MiniIcon = Instance.new("TextButton")
-MiniIcon.Size = UDim2.new(0, 40, 0, 40)
-MiniIcon.Position = UDim2.new(0, 20, 0.5, -20)
+MiniIcon.Size = UDim2.new(0, 45, 0, 45)
+MiniIcon.Position = UDim2.new(0, 20, 0.5, -22)
 MiniIcon.BackgroundColor3 = Color3.fromRGB(25, 25, 35)
 MiniIcon.Text = "SQ"
 MiniIcon.TextColor3 = Color3.fromRGB(200, 180, 255)
 MiniIcon.Font = Enum.Font.GothamBold
-MiniIcon.TextSize = 12
+MiniIcon.TextSize = 14
 MiniIcon.Visible = false
 MiniIcon.Parent = ScreenGui
 Instance.new("UICorner", MiniIcon).CornerRadius = UDim.new(1, 0)
 Instance.new("UIStroke", MiniIcon).Color = Color3.fromRGB(120, 80, 255)
 
 MinBtn.MouseButton1Click:Connect(function()
-    isMinimized = true
     MainFrame.Visible = false
     MiniIcon.Visible = true
 end)
 
 MiniIcon.MouseButton1Click:Connect(function()
-    isMinimized = false
     MainFrame.Visible = true
     MiniIcon.Visible = false
-end)
-
-local miniDrag, miniStart, miniStartPos
-MiniIcon.InputBegan:Connect(function(input)
-    if input.UserInputType == Enum.UserInputType.MouseButton1 or input.UserInputType == Enum.UserInputType.Touch then
-        miniDrag = true miniStart = input.Position miniStartPos = MiniIcon.Position
-    end
-end)
-UserInputService.InputEnded:Connect(function(input)
-    if input.UserInputType == Enum.UserInputType.MouseButton1 or input.UserInputType == Enum.UserInputType.Touch then miniDrag = false end
-end)
-UserInputService.InputChanged:Connect(function(input)
-    if miniDrag and (input.UserInputType == Enum.UserInputType.MouseMovement or input.UserInputType == Enum.UserInputType.Touch) then
-        local delta = input.Position - miniStart
-        MiniIcon.Position = UDim2.new(miniStartPos.X.Scale, miniStartPos.X.Offset + delta.X, miniStartPos.Y.Scale, miniStartPos.Y.Offset + delta.Y)
-    end
 end)
 
 CloseBtn.MouseButton1Click:Connect(function()
