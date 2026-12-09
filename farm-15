@@ -1,5 +1,5 @@
 -- ============================================================
--- Sorcerer TD | Premium Squad Hub + Loadouts (FULL FIXED)
+-- Sorcerer TD | Premium Squad Hub + Loadouts (Save Fix)
 -- ============================================================
 local SCRIPT_URL = "https://raw.githubusercontent.com/gogokill1999-blip/sorcerer-td/refs/heads/main/farm-15" 
 
@@ -98,7 +98,10 @@ local El = {
 local loadoutStatusLabel = nil
 
 local function SaveLoadout(index)
-    if not CachedData then refreshData() end
+    -- [FIX] ПРИНУДИТЕЛЬНО ОБНОВЛЯЕМ ДАННЫЕ ПЕРЕД СОХРАНЕНИЕМ
+    if loadoutStatusLabel then loadoutStatusLabel.Text = "Получаю данные..." end
+    refreshData() 
+    
     if not CachedData or not CachedData.Towers then 
         if loadoutStatusLabel then loadoutStatusLabel.Text = "Ошибка: Нет данных о башнях" end
         return 
@@ -119,10 +122,9 @@ local function SaveLoadout(index)
     if loadoutStatusLabel then loadoutStatusLabel.Text = "Набор " .. index .. " сохранен (" .. #equipped .. " юнитов)!" end
 end
 
--- ОБНОВЛЕННАЯ ФУНКЦИЯ НАДЕВАНИЯ
 local function LoadLoadout(index)
     if loadoutStatusLabel then loadoutStatusLabel.Text = "Обновляю данные..." end
-    refreshData() -- Получаем самые свежие данные о том, кто сейчас надет!
+    refreshData() 
     
     if not CachedData or not CachedData.Towers then return end
     
@@ -141,12 +143,12 @@ local function LoadLoadout(index)
             if t.Equipped and R.UnequipTower then
                 pcall(function() R.UnequipTower:FireServer(uuid) end)
                 unequipped = unequipped + 1
-                task.wait(0.1) -- пауза, чтобы сервер не лагал от спама
+                task.wait(0.1)
             end
         end
         
         if unequipped > 0 then
-            task.wait(0.5) -- Ждем, чтобы сервер точно засчитал снятие
+            task.wait(0.5)
         end
         
         if loadoutStatusLabel then loadoutStatusLabel.Text = "Надеваю набор " .. index .. "..." end
@@ -155,11 +157,10 @@ local function LoadLoadout(index)
         for _, uuid in ipairs(uuids) do
             if CachedData.Towers[uuid] and R.EquipTower then
                 pcall(function() R.EquipTower:FireServer(uuid) end)
-                task.wait(0.15) -- небольшая пауза между надеванием
+                task.wait(0.15)
             end
         end
         
-        -- Обновляем кэш, чтобы данные соответствовали реальности
         task.wait(0.5)
         refreshData()
         
