@@ -1,5 +1,5 @@
 -- ============================================================
--- Sorcerer TD | Premium Squad Hub (VIP Direct API)
+-- Sorcerer TD | Premium Squad Hub + FPS Boost (Clean Version)
 -- ============================================================
 local SCRIPT_URL = "https://raw.githubusercontent.com/gogokill1999-blip/sorcerer-td/refs/heads/main/farm-15" 
 
@@ -16,7 +16,6 @@ local UserInputService = game:GetService("UserInputService")
 local HttpService = game:GetService("HttpService")
 local TweenService = game:GetService("TweenService")
 local Lighting = game:GetService("Lighting")
-local TeleportService = game:GetService("TeleportService")
 local VirtualUser = game:GetService("VirtualUser")
 local LocalPlayer = Players.LocalPlayer
 local G = LocalPlayer:WaitForChild("PlayerGui")
@@ -29,8 +28,7 @@ local DefaultSettings = {
     SquadPlayers = {LocalPlayer.Name, "", "", ""},
     SquadAutoStart = false,
     AutoLeaveState = false, AutoPlayState = false, AntiAFK = true,
-    FPSBoost = false, 
-    VIPLink = "https://www.roblox.com/share?code=5ddfc25864ae6d4eb4c2d8dd729510e5&type=Server"
+    FPSBoost = false
 }
 local Settings = {}
 for k, v in pairs(DefaultSettings) do Settings[k] = v end
@@ -93,6 +91,7 @@ local function RunSquad()
                 if squadStatusLabel then squadStatusLabel.Text = "Создаю лобби..." end
                 local created, TM = false, nil
                 
+                -- Поиск лобби (Hellmode)
                 for stg = 15, 1, -1 do
                     local id = (stg >= 11) and 3 or ((stg >= 6) and 2 or 1)
                     tp(El[id][1]) task.wait(0.2) tp(El[id][2]) task.wait(0.4)
@@ -133,6 +132,7 @@ local function RunSquad()
                     end
                 end
                 
+                -- Поиск лобби (Normal)
                 if not created then
                     for stg = 15, 1, -1 do
                         local id = (stg >= 11) and 3 or ((stg >= 6) and 2 or 1)
@@ -175,6 +175,7 @@ local function RunSquad()
                     end
                 end
 
+                -- Если лобби создалось успешно и мы Хост
                 if created and TM then
                     if squadStatusLabel then squadStatusLabel.Text = "Лобби создано! Жду вас (10 сек)..." end
                     local lobbyStartTime = tick()
@@ -253,6 +254,7 @@ local function RunSquad()
                     lastHostPos = currentPos
                 end
                 
+                -- Ждем 5 секунд
                 if stationaryTime >= 5 and tick() - lastAttempt > 8 then
                     local closestElId = nil
                     local minDist = 9999
@@ -309,49 +311,6 @@ local function RunSquad()
                 end
             end
         end
-    end
-end
-
--- ============ VIP ТЕЛЕПОРТ (ЧЕРЕЗ API) ============
-local function JoinVIP()
-    local link = Settings.VIPLink
-    if not link or link == "" then
-        if squadStatusLabel then squadStatusLabel.Text = "Ошибка: Вставь ссылку на VIP!" end
-        return
-    end
-    
-    local code = string.match(link, "code=([%w]+)") or string.match(link, "privateServerLinkCode=([%w]+)")
-    if not code then code = link end
-    
-    if squadStatusLabel then squadStatusLabel.Text = "Получаю доступ к VIP..." end
-    
-    local apiUrl = string.format("https://games.roblox.com/v1/games/%d/servers/Reserved?accessCode=%s", game.PlaceId, code)
-    local response
-    
-    if syn and syn.request then
-        response = syn.request({Url = apiUrl, Method = "GET"})
-    elseif request then
-        response = request({Url = apiUrl, Method = "GET"})
-    end
-    
-    if not response or not response.Body then
-        if squadStatusLabel then squadStatusLabel.Text = "Ошибка: Нет ответа от API." end
-        return
-    end
-    
-    local success, data = pcall(function() return HttpService:JSONDecode(response.Body) end)
-    if not success or not data or not data.jobId then
-        if squadStatusLabel then squadStatusLabel.Text = "Ошибка: Неверный код VIP." end
-        return
-    end
-    
-    if squadStatusLabel then squadStatusLabel.Text = "Телепорт на VIP..." end
-    local tpSuccess, tpErr = pcall(function()
-        TeleportService:TeleportToPlaceInstance(game.PlaceId, data.jobId, LocalPlayer)
-    end)
-    
-    if not tpSuccess then
-        if squadStatusLabel then squadStatusLabel.Text = "Ошибка телепорта: " .. tostring(tpErr) end
     end
 end
 
@@ -427,15 +386,15 @@ local function DisableFPSBoost()
     end
 end
 
--- ============ КРАСИВОЕ UI ============
+-- ============ UI ============
 local ScreenGui = Instance.new("ScreenGui")
 ScreenGui.Name = "SorcererSquad_Hub"
 ScreenGui.ResetOnSpawn = false
 ScreenGui.Parent = G
 
 local MainFrame = Instance.new("Frame")
-MainFrame.Size = UDim2.new(0, 460, 0, 530)
-MainFrame.Position = UDim2.new(0.5, -230, 0.5, -265)
+MainFrame.Size = UDim2.new(0, 460, 0, 440) -- Уменьшили высоту, так как убрали VIP
+MainFrame.Position = UDim2.new(0.5, -230, 0.5, -220)
 MainFrame.BackgroundColor3 = Color3.fromRGB(15, 15, 22)
 MainFrame.Active = true
 MainFrame.Parent = ScreenGui
@@ -549,43 +508,10 @@ squadStatusLabel.Font = Enum.Font.GothamMedium
 squadStatusLabel.TextSize = 12
 squadStatusLabel.TextXAlignment = Enum.TextXAlignment.Left
 
--- 2. КАРТОЧКА VIP (Прямой телепорт)
-local VIPCard = Instance.new("Frame", Content)
-VIPCard.Size = UDim2.new(1, 0, 0, 90)
-VIPCard.Position = UDim2.new(0, 0, 0, 220)
-VIPCard.BackgroundColor3 = Color3.fromRGB(25, 25, 35)
-Instance.new("UICorner", VIPCard).CornerRadius = UDim.new(0, 8)
-Instance.new("UIStroke", VIPCard).Color = Color3.fromRGB(60, 60, 90)
-
-local V_Title = Instance.new("TextLabel", VIPCard)
-V_Title.Size = UDim2.new(1, -20, 0, 20)
-V_Title.Position = UDim2.new(0, 10, 0, 5)
-V_Title.BackgroundTransparency = 1
-V_Title.Text = "VIP Сервер (Прямой вход)"
-V_Title.TextColor3 = Color3.fromRGB(220, 220, 255)
-V_Title.Font = Enum.Font.GothamBold
-V_Title.TextXAlignment = Enum.TextXAlignment.Left
-
-local vipBox = Instance.new("TextBox", VIPCard)
-vipBox.Size = UDim2.new(1, -130, 0, 30)
-vipBox.Position = UDim2.new(0, 10, 0, 30)
-vipBox.BackgroundColor3 = Color3.fromRGB(15, 15, 22)
-vipBox.Text = Settings.VIPLink
-vipBox.PlaceholderText = "Ссылка на VIP..."
-vipBox.TextColor3 = Color3.fromRGB(255, 255, 255)
-vipBox.PlaceholderColor3 = Color3.fromRGB(100, 100, 120)
-vipBox.Font = Enum.Font.GothamMedium
-vipBox.TextSize = 12
-Instance.new("UICorner", vipBox).CornerRadius = UDim.new(0, 6)
-vipBox.FocusLost:Connect(function() Settings.VIPLink = vipBox.Text saveSettings() end)
-
-local JoinVIPBtn = createBtn(VIPCard, "Зайти", UDim2.new(1, -110, 0, 30), UDim2.new(0, 100, 0, 30), Color3.fromRGB(200, 150, 50))
-JoinVIPBtn.MouseButton1Click:Connect(function() task.spawn(JoinVIP) end)
-
--- 3. КАРТОЧКА МЕХАНИКИ + FPS
+-- 2. КАРТОЧКА МЕХАНИКИ + FPS
 local QoLCard = Instance.new("Frame", Content)
 QoLCard.Size = UDim2.new(1, 0, 0, 150)
-QoLCard.Position = UDim2.new(0, 0, 0, 320)
+QoLCard.Position = UDim2.new(0, 0, 0, 220)
 QoLCard.BackgroundColor3 = Color3.fromRGB(25, 25, 35)
 Instance.new("UICorner", QoLCard).CornerRadius = UDim.new(0, 8)
 Instance.new("UIStroke", QoLCard).Color = Color3.fromRGB(60, 60, 90)
