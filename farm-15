@@ -119,8 +119,11 @@ local function SaveLoadout(index)
     if loadoutStatusLabel then loadoutStatusLabel.Text = "Набор " .. index .. " сохранен (" .. #equipped .. " юнитов)!" end
 end
 
+-- ОБНОВЛЕННАЯ ФУНКЦИЯ НАДЕВАНИЯ
 local function LoadLoadout(index)
-    if not CachedData then refreshData() end
+    if loadoutStatusLabel then loadoutStatusLabel.Text = "Обновляю данные..." end
+    refreshData() -- Получаем самые свежие данные о том, кто сейчас надет!
+    
     if not CachedData or not CachedData.Towers then return end
     
     local uuids = Settings.Loadouts[index]
@@ -129,24 +132,36 @@ local function LoadLoadout(index)
         return
     end
     
-    if loadoutStatusLabel then loadoutStatusLabel.Text = "Снимаю текущих юнитов..." end
+    if loadoutStatusLabel then loadoutStatusLabel.Text = "Снимаю ВСЕХ текущих юнитов..." end
+    
     task.spawn(function()
+        -- 1. Снимаем АБСОЛЮТНО ВСЕХ, кто сейчас надет
+        local unequipped = 0
         for uuid, t in pairs(CachedData.Towers) do
             if t.Equipped and R.UnequipTower then
                 pcall(function() R.UnequipTower:FireServer(uuid) end)
-                task.wait(0.1)
+                unequipped = unequipped + 1
+                task.wait(0.1) -- пауза, чтобы сервер не лагал от спама
             end
         end
         
-        task.wait(0.3)
+        if unequipped > 0 then
+            task.wait(0.5) -- Ждем, чтобы сервер точно засчитал снятие
+        end
+        
         if loadoutStatusLabel then loadoutStatusLabel.Text = "Надеваю набор " .. index .. "..." end
         
+        -- 2. Надеваем юнитов из сохраненного набора
         for _, uuid in ipairs(uuids) do
             if CachedData.Towers[uuid] and R.EquipTower then
                 pcall(function() R.EquipTower:FireServer(uuid) end)
-                task.wait(0.15)
+                task.wait(0.15) -- небольшая пауза между надеванием
             end
         end
+        
+        -- Обновляем кэш, чтобы данные соответствовали реальности
+        task.wait(0.5)
+        refreshData()
         
         if loadoutStatusLabel then loadoutStatusLabel.Text = "Набор " .. index .. " успешно надет!" end
         task.delay(3, function()
