@@ -1,5 +1,5 @@
 -- ============================================================
--- Sorcerer TD | Squad Hub v3.1 (AutoFarm Fix + AutoLoad Toggle)
+-- Sorcerer TD | Squad Hub v3.3 (Host Spawn Wait + 10s Delay)
 -- ============================================================
 local Players = game:GetService("Players")
 local Workspace = game:GetService("Workspace")
@@ -16,7 +16,7 @@ local RS = ReplicatedStorage
 local SETTINGS_FILE = "SorcererSquad_Farm_" .. LocalPlayer.UserId .. ".json"
 local SCRIPT_URL = "https://raw.githubusercontent.com/gogokill1999-blip/sorcerer-td/refs/heads/main/farm-15" 
 
--- ============ АВТО-ЗАГРУЗКА (ПРОВЕРКА НАСТРОЕК ДО ЗАПУСКА) ============
+-- ============ АВТО-ЗАГРУЗКА ============
 local preAutoLoad = true
 pcall(function()
     if isfile(SETTINGS_FILE) then
@@ -24,7 +24,6 @@ pcall(function()
         if data.AutoLoad ~= nil then preAutoLoad = data.AutoLoad end
     end
 end)
-
 if preAutoLoad then
     pcall(function()
         if queue_on_teleport then
@@ -42,7 +41,6 @@ local function getRemote(...)
     end
     return cur
 end
-
 local function findRemote(name, cls)
     for _, obj in ipairs(RS:GetDescendants()) do
         if obj.Name == name and (not cls or obj:IsA(cls)) then return obj end
@@ -97,13 +95,11 @@ local function click(btn)
     if firesignal then pcall(firesignal, btn.MouseButton1Click) end
     pcall(function() btn:Click() end) 
 end
-
 local function tp(pos) 
     if LocalPlayer.Character and LocalPlayer.Character:FindFirstChild("HumanoidRootPart") then 
         LocalPlayer.Character:PivotTo(CFrame.new(pos + Vector3.new(0, 3, 0))) 
     end 
 end
-
 local function isInLobby()
     return (Workspace:FindFirstChild("DisasterEntry") or Workspace:FindFirstChild("PinataTeleporters") or Workspace:FindFirstChild("CullingEntry") or Workspace:FindFirstChild("Base")) ~= nil
 end
@@ -147,7 +143,6 @@ local function LoadLoadout(index)
         if loadoutStatusLabel then loadoutStatusLabel.Text = "Набор " .. index .. " пуст!" end
         return
     end
-    
     task.spawn(function()
         local unequipped = 0
         for uuid, t in pairs(CachedData.Towers) do
@@ -158,7 +153,6 @@ local function LoadLoadout(index)
             end
         end
         if unequipped > 0 then task.wait(0.5) end
-        
         for slot = 1, 6 do
             local uuid = savedSlots[tostring(slot)]
             if uuid and CachedData.Towers[uuid] and R.EquipTower then
@@ -173,7 +167,7 @@ local function LoadLoadout(index)
     end)
 end
 
--- ============ ЯДРО СКВАДА (АВТО-ФАРМ) ============
+-- ============ ЯДРО СКВАДА ============
 local isSquadRunning = false
 local squadStatusLabel = nil
 
@@ -189,18 +183,25 @@ local function RunSquad()
     end
 
     if LocalPlayer.Name == hostName then
-        if squadStatusLabel then squadStatusLabel.Text = "Жду сквад..." end
+        -- ХОСТ
+        if squadStatusLabel then squadStatusLabel.Text = "Жду загрузки всех игроков..." end
         while isSquadRunning do
             if not Settings.AutoFarmEnabled then isSquadRunning = false break end
+            
+            -- Проверяем, что у всех прогрузился персонаж (HumanoidRootPart)
             local allHere = true
             for _, name in ipairs(allNames) do
-                if not Players:FindFirstChild(name) then allHere = false break end
+                local p = Players:FindFirstChild(name)
+                if not p or not p.Character or not p.Character:FindFirstChild("HumanoidRootPart") then
+                    allHere = false 
+                    break
+                end
             end
             
             if allHere then
-                if squadStatusLabel then squadStatusLabel.Text = "Все на месте! Жду 5 сек..." end
-                task.wait(5) 
-                if not isSquadRunning then return end
+                if squadStatusLabel then squadStatusLabel.Text = "Все на спавне! Жду 10 сек..." end
+                task.wait(10) -- Ждем 10 секунд перед стартом
+                if not isSquadRunning or not Settings.AutoFarmEnabled then break end
                 
                 local stg = Settings.IsHellMode and Settings.HellStage or Settings.NormalStage
                 local isHell = Settings.IsHellMode
@@ -302,6 +303,7 @@ local function RunSquad()
             task.wait(2)
         end
     else
+        -- УЧАСТНИК
         if squadStatusLabel then squadStatusLabel.Text = "Жду Хоста..." end
         local lastHostPos = Vector3.new(0,0,0)
         local stationaryTime = 0
@@ -347,20 +349,53 @@ local function RunSquad()
                         end
                         
                         if closestTP and R.ChooseStage then
-                            local startStg = (closestElId - 1) * 5 + 1
-                            local endStg = closestElId * 5
+                            local targetStg = Settings.IsHellMode and Settings.HellStage or Settings.NormalStage
+                            local targetMode = Settings.IsHellMode and "Hellmode" or "Normal"
                             local success = false
                             
-                            for stg = endStg, startStg, -1 do
-                                R.ChooseStage:FireServer(closestTP, stg, "Hellmode", false)
-                                task.wait(0.2)
+                            if squadStatusLabel then squadStatusLabel.Text = "Жду создания лобби..." end
+                            task.wait(3) -- Ждем 3 секунды, чтобы Хост создал лобби
+                            
+                            for attempt = 1, 3 do
+                                if not isSquadRunning then break end
+                                
+                                R.ChooseStage:FireServer(closestTP, targetStg, targetMode, false)
+                                task.wait(1)
+                                
                                 local TM = G:FindFirstChild("Story") and G.Story:FindFirstChild("TeleMenu")
-                                if not (TM and TM.Visible) then
-                                    R.ChooseStage:FireServer(closestTP, stg, "Normal", false)
-                                    task.wait(0.2)
-                                    TM = G:FindFirstChild("Story") and G.Story:FindFirstChild("TeleMenu")
+                                if TM and TM.Visible then
+                                    local startBtn = TM:FindFirstChild("Start")
+                                    if startBtn and startBtn.Visible then
+                                        -- Мы случайно создали лобби (Хост не успел), выходим!
+                                        if squadStatusLabel then squadStatusLabel.Text = "Ошибка: я создал лобби. Выхожу..." end
+                                        if TM:FindFirstChild("Leave") then click(TM:FindFirstChild("Leave")) end
+                                        if R.HostLeave then pcall(function() R.HostLeave:FireServer(closestTP) end) end
+                                        task.wait(2)
+                                    else
+                                        -- Успешно зашли в лобби Хоста
+                                        success = true
+                                        break
+                                    end
+                                else
+                                    -- Если не вышло в Hell, пробуем Normal
+                                    if targetMode == "Hellmode" then
+                                        R.ChooseStage:FireServer(closestTP, targetStg, "Normal", false)
+                                        task.wait(1)
+                                        local TM2 = G:FindFirstChild("Story") and G.Story:FindFirstChild("TeleMenu")
+                                        if TM2 and TM2.Visible then
+                                            local sBtn = TM2:FindFirstChild("Start")
+                                            if sBtn and sBtn.Visible then
+                                                if TM2:FindFirstChild("Leave") then click(TM2:FindFirstChild("Leave")) end
+                                                if R.HostLeave then pcall(function() R.HostLeave:FireServer(closestTP) end) end
+                                                task.wait(2)
+                                            else
+                                                success = true
+                                                break
+                                            end
+                                        end
+                                    end
                                 end
-                                if TM and TM.Visible then success = true break end
+                                task.wait(1)
                             end
                             
                             if success then
@@ -369,7 +404,7 @@ local function RunSquad()
                                 while TM and TM.Visible and isSquadRunning do task.wait(1) end
                                 break
                             else
-                                if squadStatusLabel then squadStatusLabel.Text = "Мест нет. Жду..." end
+                                if squadStatusLabel then squadStatusLabel.Text = "Не удалось зайти. Жду..." end
                             end
                         end
                         lastAttempt = tick() 
@@ -473,7 +508,7 @@ local Title = Instance.new("TextLabel", TopBar)
 Title.Size = UDim2.new(1, -100, 1, 0)
 Title.Position = UDim2.new(0, 20, 0, 0)
 Title.BackgroundTransparency = 1
-Title.Text = "Squad Farm | v3.1"
+Title.Text = "Squad Farm | v3.3"
 Title.TextColor3 = Color3.fromRGB(200, 180, 255)
 Title.Font = Enum.Font.GothamBold
 Title.TextSize = 16
@@ -639,7 +674,6 @@ autoSwitchBtn.MouseButton1Click:Connect(function()
 end)
 
 local startFarmBtn = createBtn(FarmCard, "", UDim2.new(0, 10, 0, 120), UDim2.new(1, -20, 0, 35), Color3.fromRGB(200, 60, 60))
-
 local function updateStartBtn()
     if Settings.AutoFarmEnabled then
         startFarmBtn.Text = "ОСТАНОВИТЬ ФАРМ"
@@ -655,12 +689,7 @@ startFarmBtn.MouseButton1Click:Connect(function()
     Settings.AutoFarmEnabled = not Settings.AutoFarmEnabled
     saveSettings()
     updateStartBtn()
-    
-    if Settings.AutoFarmEnabled then
-        task.spawn(RunSquad)
-    else
-        isSquadRunning = false
-    end
+    if Settings.AutoFarmEnabled then task.spawn(RunSquad) else isSquadRunning = false end
 end)
 
 -- ============ TAB 2: SQUAD ============
@@ -712,7 +741,7 @@ loadoutStatusLabel.Font = Enum.Font.GothamMedium
 loadoutStatusLabel.TextSize = 11
 loadoutStatusLabel.TextXAlignment = Enum.TextXAlignment.Left
 
--- ============ TAB 4: DEBUG (РУЧНАЯ НАСТРОЙКА) ============
+-- ============ TAB 4: DEBUG ============
 local debugPage = Tabs["Debug"]
 local DebugCard = createCard(debugPage, "Ручная настройка прогресса", 180)
 
@@ -726,11 +755,9 @@ normalBox.Font = Enum.Font.GothamBold
 normalBox.TextSize = 13
 Instance.new("UICorner", normalBox).CornerRadius = UDim.new(0, 6)
 
-local setNormalBtn = createBtn(DebugCard, "Применить Normal", UDim2.new(0, 85, 0, 35), UDim2.new(0, 130, 0, 28), Color3.fromRGB(60, 60, 80))
-setNormalBtn.MouseButton1Click:Connect(function()
-    local val = tonumber(normalBox.Text) or 1
+createBtn(DebugCard, "Применить Normal", UDim2.new(0, 85, 0, 35), UDim2.new(0, 130, 0, 28), Color3.fromRGB(60, 60, 80)).MouseButton1Click:Connect(function()
     Settings.IsHellMode = false
-    Settings.NormalStage = math.clamp(val, 1, 15)
+    Settings.NormalStage = math.clamp(tonumber(normalBox.Text) or 1, 1, 15)
     saveSettings()
     updateFarmUI()
     normalBox.Text = tostring(Settings.NormalStage)
@@ -746,21 +773,17 @@ hellBox.Font = Enum.Font.GothamBold
 hellBox.TextSize = 13
 Instance.new("UICorner", hellBox).CornerRadius = UDim.new(0, 6)
 
-local setHellBtn = createBtn(DebugCard, "Применить Hell", UDim2.new(0, 85, 0, 75), UDim2.new(0, 130, 0, 28), Color3.fromRGB(60, 60, 80))
-setHellBtn.MouseButton1Click:Connect(function()
-    local val = tonumber(hellBox.Text) or 1
+createBtn(DebugCard, "Применить Hell", UDim2.new(0, 85, 0, 75), UDim2.new(0, 130, 0, 28), Color3.fromRGB(60, 60, 80)).MouseButton1Click:Connect(function()
     Settings.IsHellMode = true
-    Settings.HellStage = math.clamp(val, 1, 15)
+    Settings.HellStage = math.clamp(tonumber(hellBox.Text) or 1, 1, 15)
     saveSettings()
     updateFarmUI()
     hellBox.Text = tostring(Settings.HellStage)
 end)
 
-local simWinBtn = createBtn(DebugCard, "Симулировать ПОБЕДУ", UDim2.new(0, 10, 0, 115), UDim2.new(1, -20, 0, 28), Color3.fromRGB(50, 200, 100))
-simWinBtn.MouseButton1Click:Connect(function()
+createBtn(DebugCard, "Симулировать ПОБЕДУ", UDim2.new(0, 10, 0, 115), UDim2.new(1, -20, 0, 28), Color3.fromRGB(50, 200, 100)).MouseButton1Click:Connect(function()
     if Settings.IsHellMode then
-        Settings.HellStage = Settings.HellStage + 1
-        if Settings.HellStage > 15 then Settings.HellStage = 15 end
+        Settings.HellStage = math.min(Settings.HellStage + 1, 15)
     else
         Settings.NormalStage = Settings.NormalStage + 1
         if Settings.NormalStage > 15 then
@@ -800,22 +823,16 @@ createBtn(QoLCard, "Auto-Load (после ТП): "..(Settings.AutoLoad and "ВК
     btn.Text = "Auto-Load (после ТП): "..(Settings.AutoLoad and "ВКЛ" or "ВЫКЛ")
     btn.BackgroundColor3 = Settings.AutoLoad and Color3.fromRGB(50, 200, 100) or Color3.fromRGB(60, 60, 80)
     saveSettings()
-    if Settings.AutoLoad then
-        pcall(function() if queue_on_teleport then queue_on_teleport(string.format('loadstring(game:HttpGet("%s"))()', SCRIPT_URL)) end end)
-    end
+    if Settings.AutoLoad then pcall(function() if queue_on_teleport then queue_on_teleport(string.format('loadstring(game:HttpGet("%s"))()', SCRIPT_URL)) end end) end
 end)
 
 if Settings.FPSBoost then task.spawn(EnableFPSBoost) end
 
 -- ============ END SCREEN LOGIC ============
 local MatchEnded = false
-
 local function forceClick(btn)
     if not btn then return end
-    if firesignal then
-        pcall(firesignal, btn.MouseButton1Click)
-        pcall(firesignal, btn.Activated)
-    end
+    if firesignal then pcall(firesignal, btn.MouseButton1Click) pcall(firesignal, btn.Activated) end
     if getconnections then
         local conns = getconnections(btn.MouseButton1Click)
         for _, c in ipairs(conns) do pcall(c.Fire) end
@@ -826,7 +843,6 @@ end
 local function handleMatchEnd()
     if MatchEnded then return end
     MatchEnded = true
-    
     task.spawn(function()
         local endScreen = nil
         for i = 1, 10 do
@@ -835,23 +851,17 @@ local function handleMatchEnd()
             if endScreen and endScreen.Visible then break end
             task.wait(1)
         end
-
         if not endScreen or not endScreen.Visible then MatchEnded = false return end
         task.wait(1.5)
 
         local isVictory = false
         for _, v in ipairs(endScreen:GetDescendants()) do
-            if v:IsA("TextLabel") and string.find(string.lower(v.Text), "victory") then 
-                isVictory = true 
-                break 
-            end
+            if v:IsA("TextLabel") and string.find(string.lower(v.Text), "victory") then isVictory = true break end
         end
 
         if isVictory then
             if Settings.IsHellMode then
-                if Settings.HellStage < 15 then
-                    Settings.HellStage = Settings.HellStage + 1
-                end
+                if Settings.HellStage < 15 then Settings.HellStage = Settings.HellStage + 1 end
             else
                 Settings.NormalStage = Settings.NormalStage + 1
                 if Settings.NormalStage > 15 then
@@ -888,15 +898,9 @@ local function handleMatchEnd()
                     if not endScreen.Visible then break end
                 end
             end
-
             task.wait(5)
-            
-            if Settings.AutoFarmEnabled then
-                -- Мы вернулись в лобби, сбрасываем флаг, чтобы фоновый цикл запустил новый матч
-                isSquadRunning = false
-            end
+            if Settings.AutoFarmEnabled then isSquadRunning = false end
         end
-        
         task.wait(3)
         MatchEnded = false
     end)
@@ -921,15 +925,10 @@ LocalPlayer.Idled:Connect(function()
     end
 end)
 
--- ============ ФОНОВЫЙ ЦИКЛ ФЕРМЫ (УМНЫЙ) ============
 task.spawn(function()
     while task.wait(3) do
-        if Settings.AutoFarmEnabled then
-            if not MatchEnded and isInLobby() then
-                if not isSquadRunning then
-                    task.spawn(RunSquad)
-                end
-            end
+        if Settings.AutoFarmEnabled and not MatchEnded and isInLobby() then
+            if not isSquadRunning then task.spawn(RunSquad) end
         end
     end
 end)
