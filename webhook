@@ -1,12 +1,11 @@
 -- ============================================================
--- Sorcerer TD | Drop & Match Webhook Logger
+-- Sorcerer TD | Webhook Logger (Auto-Run + Drops + Win/Lose)
 -- ============================================================
+local SCRIPT_URL = "https://raw.githubusercontent.com/gogokill1999-blip/sorcerer-td/refs/heads/main/webhook"
 
--- [????-??????] 
--- ????? ?????? ??????? ????? ?????????, ??????? ???? ??? ?? GitHub ? ?????? ?????? ????:
-local SCRIPT_URL = "" -- ?????? ?????? ????, ???? ????? ????-??????????
+-- Авто-запуск после телепорта
 pcall(function()
-    if SCRIPT_URL ~= "" and queue_on_teleport then
+    if queue_on_teleport then
         queue_on_teleport(string.format('loadstring(game:HttpGet("%s"))()', SCRIPT_URL))
     end
 end)
@@ -22,7 +21,7 @@ local URL_SCROLL = "https://discord.com/api/webhooks/1580263260471435335/-gxhssb
 local URL_LOSE   = "https://discord.com/api/webhooks/1580263335147081859/jlMlbIVXa5LBLU-YxesUGUWBmOhxGbqIz9a6Rm_xFV_dL_T_lW_VmThUt6KbDch2NNF4"
 local URL_WIN    = "https://discord.com/api/webhooks/1580263411504259233/qSQjzzH5BPeFlqGtU41dRlCQGYidsjP1AiRhILK6WD13kudzWKVbnFMvUQiIJq-ceRXP"
 
--- ============ ???????? ??????? ============
+-- ============ ОТПРАВКА ВЕБХУКА ============
 local function sendWebhook(url, title, desc, color)
     local payload = HttpService:JSONEncode({
         username = "Sorcerer TD Tracker",
@@ -49,7 +48,7 @@ local function sendWebhook(url, title, desc, color)
     end
 end
 
--- ============ ?????????? ?????? ============
+-- ============ МОНИТОРИНГ ЭКРАНА ============
 local sentData = { Shadow = false, Sukuna = false, Scroll = false, MatchEnd = false }
 
 task.spawn(function()
@@ -58,21 +57,21 @@ task.spawn(function()
         local EndScreen = GameGui and GameGui:FindFirstChild("EndScreen")
 
         if EndScreen and EndScreen.Visible then
-            -- 1. ????????? ?????? ??? ?????????
+            -- 1. Проверяем победу или поражение
             local Content = EndScreen:FindFirstChild("Content")
             local Title = Content and Content:FindFirstChild("Title")
             
             if Title and Title:IsA("TextLabel") and not sentData.MatchEnd then
                 if Title.Text == "VICTORY" then
                     sentData.MatchEnd = true
-                    sendWebhook(URL_WIN, "?? Victory!", "**?????:** " .. P.Name .. "\n**?????????:** ??????!", 65280)
+                    sendWebhook(URL_WIN, "🏆 Victory!", "**Игрок:** " .. P.Name .. "\n**Результат:** Победа!", 65280)
                 elseif Title.Text == "GAME OVER" then
                     sentData.MatchEnd = true
-                    sendWebhook(URL_LOSE, "?? Game Over", "**?????:** " .. P.Name .. "\n**?????????:** ?????????.", 16711680)
+                    sendWebhook(URL_LOSE, "💀 Game Over", "**Игрок:** " .. P.Name .. "\n**Результат:** Поражение.", 16711680)
                 end
             end
 
-            -- 2. ????????? ???????? ????????
+            -- 2. Проверяем выпавшие предметы
             local Rewards = EndScreen:FindFirstChild("Rewards")
             local Dropped = Rewards and Rewards:FindFirstChild("DroppedTower")
 
@@ -80,37 +79,37 @@ task.spawn(function()
                 local Shadow = Dropped:FindFirstChild("ShadowSorcerer")
                 if Shadow and Shadow.Visible and not sentData.Shadow then
                     sentData.Shadow = true
-                    sendWebhook(URL_SHADOW, "?? ????: Shadow Sorcerer", "**?????:** " .. P.Name .. "\n**??????:** Shadow Sorcerer", 10181046)
+                    sendWebhook(URL_SHADOW, "🌑 Дроп: Shadow Sorcerer", "**Игрок:** " .. P.Name .. "\n**Выпало:** Shadow Sorcerer", 10181046)
                 end
 
                 local Sukuna = Dropped:FindFirstChild("SukunaFinger")
                 if Sukuna and Sukuna.Visible and not sentData.Sukuna then
                     sentData.Sukuna = true
-                    sendWebhook(URL_SUKUNA, "?? ????: Sukuna Finger", "**?????:** " .. P.Name .. "\n**??????:** Sukuna Finger", 15158332)
+                    sendWebhook(URL_SUKUNA, "👹 Дроп: Sukuna Finger", "**Игрок:** " .. P.Name .. "\n**Выпало:** Sukuna Finger", 15158332)
                 end
 
                 local Scroll = Dropped:FindFirstChild("AnniversaryScroll")
                 if Scroll and Scroll.Visible and not sentData.Scroll then
                     sentData.Scroll = true
-                    sendWebhook(URL_SCROLL, "?? ????: Anniversary Scroll", "**?????:** " .. P.Name .. "\n**??????:** Anniversary Scroll", 16776960)
+                    sendWebhook(URL_SCROLL, "📜 Дроп: Anniversary Scroll", "**Игрок:** " .. P.Name .. "\n**Выпало:** Anniversary Scroll", 16776960)
                 end
             end
         else
-            -- ???? ????? ????????, ?????????? ????? ??? ?????????? ?????
+            -- Если экран закрылся, сбрасываем флаги для следующего матча
             sentData = { Shadow = false, Sukuna = false, Scroll = false, MatchEnd = false }
         end
     end
 end)
 
--- ============ ????-??? (??????? ??????) ============
+-- ============ МИНИ-ГУИ (ЗЕЛЕНЫЙ КРУЖОК) ============
 local sg = Instance.new("ScreenGui")
 sg.Name = "DropLoggerUI"
 sg.ResetOnSpawn = false
 sg.Parent = G
 
 local btn = Instance.new("TextButton")
-btn.Size = UDim2.new(0, 30, 0, 30)
-btn.Position = UDim2.new(0, 20, 1, -60) -- ????? ?????
+btn.Size = UDim2.new(0, 25, 0, 25)
+btn.Position = UDim2.new(0, 15, 1, -40) -- Слева снизу
 btn.BackgroundColor3 = Color3.fromRGB(50, 255, 50)
 btn.Text = ""
 btn.Parent = sg
@@ -118,5 +117,5 @@ Instance.new("UICorner", btn).CornerRadius = UDim.new(1, 0)
 Instance.new("UIStroke", btn).Color = Color3.fromRGB(200, 255, 200)
 
 btn.MouseButton1Click:Connect(function()
-    sg:Destroy() -- ??????? ??????? ??????, ?????? ?????????? ????????
+    sg:Destroy() -- Кружок исчезает, но скрипт продолжает работать
 end)
