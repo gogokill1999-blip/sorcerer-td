@@ -1,5 +1,5 @@
 -- ============================================================
--- Sorcerer TD | Premium Squad Hub + Loadouts (Save Fix)
+-- Sorcerer TD | Premium Squad Hub + Loadouts (100% Slot Fix)
 -- ============================================================
 local SCRIPT_URL = "https://raw.githubusercontent.com/gogokill1999-blip/sorcerer-td/refs/heads/main/farm-15" 
 
@@ -63,7 +63,7 @@ local DefaultSettings = {
     SquadAutoStart = false,
     AutoLeaveState = false, AutoPlayState = false, AntiAFK = true,
     FPSBoost = false,
-    Loadouts = {{}, {}, {}} -- 3 слота
+    Loadouts = {{}, {}, {}} 
 }
 local Settings = {}
 for k, v in pairs(DefaultSettings) do Settings[k] = v end
@@ -94,32 +94,34 @@ local El = {
     [3] = {Vector3.new(-371, 17, 2934), Vector3.new(-412, 17, 2971)}
 }
 
--- ============ ЛОГИКА НАБОРОВ ============
+-- ============ ЛОГИКА НАБОРОВ (FIXED) ============
 local loadoutStatusLabel = nil
 
 local function SaveLoadout(index)
-    -- [FIX] ПРИНУДИТЕЛЬНО ОБНОВЛЯЕМ ДАННЫЕ ПЕРЕД СОХРАНЕНИЕМ
     if loadoutStatusLabel then loadoutStatusLabel.Text = "Получаю данные..." end
     refreshData() 
     
-    if not CachedData or not CachedData.Towers then 
-        if loadoutStatusLabel then loadoutStatusLabel.Text = "Ошибка: Нет данных о башнях" end
-        return 
-    end
+    if not CachedData or not CachedData.Towers then return end
     
-    local equipped = {}
+    local equippedSlots = {}
+    local count = 0
     for uuid, t in pairs(CachedData.Towers) do
-        if t.Equipped then table.insert(equipped, uuid) end
+        if t.Equipped then 
+            local slot = tonumber(t.EquippedSlot) or 1
+            -- [FIX] Сохраняем как строку, чтобы JSON не сломал массив
+            equippedSlots[tostring(slot)] = uuid
+            count = count + 1
+        end
     end
     
-    if #equipped == 0 then
+    if count == 0 then
         if loadoutStatusLabel then loadoutStatusLabel.Text = "Ошибка: На тебе нет юнитов!" end
         return
     end
     
-    Settings.Loadouts[index] = equipped
+    Settings.Loadouts[index] = equippedSlots
     saveSettings()
-    if loadoutStatusLabel then loadoutStatusLabel.Text = "Набор " .. index .. " сохранен (" .. #equipped .. " юнитов)!" end
+    if loadoutStatusLabel then loadoutStatusLabel.Text = "Набор " .. index .. " сохранен (" .. count .. " юнитов)!" end
 end
 
 local function LoadLoadout(index)
@@ -128,16 +130,16 @@ local function LoadLoadout(index)
     
     if not CachedData or not CachedData.Towers then return end
     
-    local uuids = Settings.Loadouts[index]
-    if not uuids or #uuids == 0 then
+    local savedSlots = Settings.Loadouts[index]
+    if not savedSlots or next(savedSlots) == nil then
         if loadoutStatusLabel then loadoutStatusLabel.Text = "Набор " .. index .. " пуст!" end
         return
     end
     
-    if loadoutStatusLabel then loadoutStatusLabel.Text = "Снимаю ВСЕХ текущих юнитов..." end
+    if loadoutStatusLabel then loadoutStatusLabel.Text = "Снимаю всех..." end
     
     task.spawn(function()
-        -- 1. Снимаем АБСОЛЮТНО ВСЕХ, кто сейчас надет
+        -- Снимаем всех
         local unequipped = 0
         for uuid, t in pairs(CachedData.Towers) do
             if t.Equipped and R.UnequipTower then
@@ -147,17 +149,15 @@ local function LoadLoadout(index)
             end
         end
         
-        if unequipped > 0 then
-            task.wait(0.5)
-        end
+        if unequipped > 0 then task.wait(0.5) end
+        if loadoutStatusLabel then loadoutStatusLabel.Text = "Надеваю по слотам..." end
         
-        if loadoutStatusLabel then loadoutStatusLabel.Text = "Надеваю набор " .. index .. "..." end
-        
-        -- 2. Надеваем юнитов из сохраненного набора
-        for _, uuid in ipairs(uuids) do
-            if CachedData.Towers[uuid] and R.EquipTower then
+        -- [FIX] Надеваем строго по текстовым ключам "1", "2", "3" и т.д.
+        for slot = 1, 6 do
+            local uuid = savedSlots[tostring(slot)]
+            if uuid and CachedData.Towers[uuid] and R.EquipTower then
                 pcall(function() R.EquipTower:FireServer(uuid) end)
-                task.wait(0.15)
+                task.wait(0.3) -- Задержка для точного слота
             end
         end
         
