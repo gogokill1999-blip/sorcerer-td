@@ -1,5 +1,5 @@
 -- ============================================================
--- Sorcerer TD | Premium Squad Hub + FPS Boost (Clean Version)
+-- Sorcerer TD | Premium Squad Hub + Loadouts
 -- ============================================================
 local SCRIPT_URL = "https://raw.githubusercontent.com/gogokill1999-blip/sorcerer-td/refs/heads/main/farm-15" 
 
@@ -22,13 +22,29 @@ local G = LocalPlayer:WaitForChild("PlayerGui")
 local RS = ReplicatedStorage
 local HL = RS.Remotes.Teleporters:FindFirstChild("HostLeave")
 
+local R = {
+    EquipTower = RS.Remotes.Towers.EquipTower,
+    UnequipTower = RS.Remotes.Towers.UnequipTower,
+    GetAllData = RS.Functions.GetAllData
+}
+
+local CachedData = nil
+local function refreshData()
+    if not R.GetAllData then return false end
+    local ok, data = pcall(function() return R.GetAllData:InvokeServer() end)
+    if ok and type(data) == "table" then CachedData = data return true end
+    return false
+end
+task.spawn(refreshData)
+
 -- ============ НАСТРОЙКИ ============
 local SETTINGS_FILE = "SorcererSquad_" .. LocalPlayer.UserId .. ".json"
 local DefaultSettings = {
     SquadPlayers = {LocalPlayer.Name, "", "", ""},
     SquadAutoStart = false,
     AutoLeaveState = false, AutoPlayState = false, AntiAFK = true,
-    FPSBoost = false
+    FPSBoost = false,
+    Loadouts = {{}, {}, {}} -- 3 слота для наборов (UUID юнитов)
 }
 local Settings = {}
 for k, v in pairs(DefaultSettings) do Settings[k] = v end
@@ -59,6 +75,68 @@ local El = {
     [3] = {Vector3.new(-371, 17, 2934), Vector3.new(-412, 17, 2971)}
 }
 
+-- ============ ЛОГИКА НАБОРОВ ============
+local loadoutStatusLabel = nil
+
+local function SaveLoadout(index)
+    if not CachedData then refreshData() end
+    if not CachedData or not CachedData.Towers then return end
+    
+    local equipped = {}
+    for uuid, t in pairs(CachedData.Towers) do
+        if t.Equipped then
+            table.insert(equipped, uuid)
+        end
+    end
+    
+    if #equipped == 0 then
+        if loadoutStatusLabel then loadoutStatusLabel.Text = "Ошибка: На тебе нет юнитов!" end
+        return
+    end
+    
+    Settings.Loadouts[index] = equipped
+    saveSettings()
+    if loadoutStatusLabel then loadoutStatusLabel.Text = "Набор " .. index .. " сохранен (" .. #equipped .. " юнитов)!" end
+end
+
+local function LoadLoadout(index)
+    if not CachedData then refreshData() end
+    if not CachedData or not CachedData.Towers then return end
+    
+    local uuids = Settings.Loadouts[index]
+    if not uuids or #uuids == 0 then
+        if loadoutStatusLabel then loadoutStatusLabel.Text = "Набор " .. index .. " пуст!" end
+        return
+    end
+    
+    if loadoutStatusLabel then loadoutStatusLabel.Text = "Снимаю текущих юнитов..." end
+    task.spawn(function()
+        -- Снимаем всех текущих
+        for uuid, t in pairs(CachedData.Towers) do
+            if t.Equipped and R.UnequipTower then
+                pcall(function() R.UnequipTower:FireServer(uuid) end)
+                task.wait(0.1)
+            end
+        end
+        
+        task.wait(0.3)
+        if loadoutStatusLabel then loadoutStatusLabel.Text = "Надеваю набор " .. index .. "..." end
+        
+        -- Надеваем из набора
+        for _, uuid in ipairs(uuids) do
+            if CachedData.Towers[uuid] and R.EquipTower then
+                pcall(function() R.EquipTower:FireServer(uuid) end)
+                task.wait(0.15)
+            end
+        end
+        
+        if loadoutStatusLabel then loadoutStatusLabel.Text = "Набор " .. index .. " успешно надет!" end
+        task.delay(3, function()
+            if loadoutStatusLabel then loadoutStatusLabel.Text = "Ожидание..." end
+        end)
+    end)
+end
+
 -- ============ ЛОГИКА СКВАДА ============
 local isSquadRunning = false
 local squadStatusLabel = nil
@@ -75,7 +153,7 @@ local function RunSquad()
     end
 
     if LocalPlayer.Name == hostName then
-        -- ================= ХОСТ =================
+        -- ХОСТ
         if squadStatusLabel then squadStatusLabel.Text = "Жду сквад..." end
         while isSquadRunning do
             local allHere = true
@@ -91,7 +169,6 @@ local function RunSquad()
                 if squadStatusLabel then squadStatusLabel.Text = "Создаю лобби..." end
                 local created, TM = false, nil
                 
-                -- Поиск лобби (Hellmode)
                 for stg = 15, 1, -1 do
                     local id = (stg >= 11) and 3 or ((stg >= 6) and 2 or 1)
                     tp(El[id][1]) task.wait(0.2) tp(El[id][2]) task.wait(0.4)
@@ -122,8 +199,7 @@ local function RunSquad()
                         end
                         
                         if isMine then
-                            created = true
-                            break
+                            created = true break
                         elseif TM and TM.Visible then
                             if TM:FindFirstChild("Leave") then click(TM:FindFirstChild("Leave")) end
                             if HL and closest then pcall(function() HL:FireServer(closest) end) end
@@ -132,7 +208,6 @@ local function RunSquad()
                     end
                 end
                 
-                -- Поиск лобби (Normal)
                 if not created then
                     for stg = 15, 1, -1 do
                         local id = (stg >= 11) and 3 or ((stg >= 6) and 2 or 1)
@@ -164,8 +239,7 @@ local function RunSquad()
                             end
                             
                             if isMine then
-                                created = true
-                                break
+                                created = true break
                             elseif TM and TM.Visible then
                                 if TM:FindFirstChild("Leave") then click(TM:FindFirstChild("Leave")) end
                                 if HL and closest then pcall(function() HL:FireServer(closest) end) end
@@ -175,9 +249,8 @@ local function RunSquad()
                     end
                 end
 
-                -- Если лобби создалось успешно и мы Хост
                 if created and TM then
-                    if squadStatusLabel then squadStatusLabel.Text = "Лобби создано! Жду вас (10 сек)..." end
+                    if squadStatusLabel then squadStatusLabel.Text = "Лобби создано! Жду вас..." end
                     local lobbyStartTime = tick()
                     
                     while isSquadRunning do
@@ -190,8 +263,7 @@ local function RunSquad()
                         
                         if not currentStart or not currentStart.Visible then
                             if currentLeave then click(currentLeave) end
-                            task.wait(2)
-                            break
+                            task.wait(2) break
                         end
                         
                         local allGathered = true
@@ -220,10 +292,9 @@ local function RunSquad()
                         end
                         
                         if tick() - lobbyStartTime > 10 then
-                            if squadStatusLabel then squadStatusLabel.Text = "Никто не пришел за 10 сек. Выхожу..." end
+                            if squadStatusLabel then squadStatusLabel.Text = "Никто не пришел. Выхожу..." end
                             if currentLeave then click(currentLeave) end
-                            task.wait(2)
-                            break
+                            task.wait(2) break
                         end
                     end
                 else
@@ -234,7 +305,7 @@ local function RunSquad()
             task.wait(2)
         end
     else
-        -- ================= УЧАСТНИК =================
+        -- УЧАСТНИК
         if squadStatusLabel then squadStatusLabel.Text = "Жду Хоста..." end
         local lastHostPos = Vector3.new(0,0,0)
         local stationaryTime = 0
@@ -254,7 +325,6 @@ local function RunSquad()
                     lastHostPos = currentPos
                 end
                 
-                -- Ждем 5 секунд
                 if stationaryTime >= 5 and tick() - lastAttempt > 8 then
                     local closestElId = nil
                     local minDist = 9999
@@ -317,72 +387,46 @@ end
 -- ============ MEGA FPS BOOST ============
 local originalSettings = {}
 local fpsConnection = nil
-
 local function stripObject(v)
     if v:IsA("BasePart") then
         v.CastShadow = false
         if v.Material ~= Enum.Material.SmoothPlastic then v.Material = Enum.Material.SmoothPlastic end
     elseif v:IsA("ParticleEmitter") or v:IsA("Smoke") or v:IsA("Fire") or v:IsA("Sparkles") or v:IsA("Highlight") then
         v.Enabled = false
-    elseif v:IsA("Beam") or v:IsA("Trail") then
-        pcall(function() v:Destroy() end)
-    elseif v:IsA("Decal") or v:IsA("Texture") then
-        v.Transparency = 1
-    elseif v:IsA("Accessory") or v:IsA("Hat") then
-        pcall(function() v:Destroy() end)
-    end
+    elseif v:IsA("Beam") or v:IsA("Trail") then pcall(function() v:Destroy() end)
+    elseif v:IsA("Decal") or v:IsA("Texture") then v.Transparency = 1
+    elseif v:IsA("Accessory") or v:IsA("Hat") then pcall(function() v:Destroy() end) end
 end
-
 local function EnableFPSBoost()
     originalSettings.Lighting = {}
     for _, v in ipairs(Lighting:GetChildren()) do
-        if v:IsA("Sky") or v:IsA("Atmosphere") or v:IsA("PostEffect") then
-            table.insert(originalSettings.Lighting, v)
-            v.Parent = nil
-        end
+        if v:IsA("Sky") or v:IsA("Atmosphere") or v:IsA("PostEffect") then table.insert(originalSettings.Lighting, v) v.Parent = nil end
     end
     originalSettings.GlobalShadows = Lighting.GlobalShadows
     Lighting.GlobalShadows = false
-    
     local terrain = Workspace:FindFirstChildOfClass("Terrain")
     if terrain then
         originalSettings.WaterWaveSize = terrain.WaterWaveSize
         originalSettings.WaterWaveSpeed = terrain.WaterWaveSpeed
         originalSettings.WaterTransparency = terrain.WaterTransparency
-        terrain.WaterWaveSize = 0
-        terrain.WaterWaveSpeed = 0
-        terrain.WaterTransparency = 1
+        terrain.WaterWaveSize = 0 terrain.WaterWaveSpeed = 0 terrain.WaterTransparency = 1
     end
-
     task.spawn(function()
         for _, v in ipairs(Workspace:GetDescendants()) do stripObject(v) end
         for _, p in ipairs(Players:GetPlayers()) do
-            if p.Character then
-                for _, v in ipairs(p.Character:GetDescendants()) do stripObject(v) end
-            end
+            if p.Character then for _, v in ipairs(p.Character:GetDescendants()) do stripObject(v) end end
         end
     end)
-    
     if fpsConnection then fpsConnection:Disconnect() end
-    fpsConnection = Workspace.DescendantAdded:Connect(function(v)
-        if Settings.FPSBoost then task.defer(function() pcall(stripObject, v) end) end
-    end)
+    fpsConnection = Workspace.DescendantAdded:Connect(function(v) if Settings.FPSBoost then task.defer(function() pcall(stripObject, v) end) end end)
 end
-
 local function DisableFPSBoost()
     if fpsConnection then fpsConnection:Disconnect() fpsConnection = nil end
-    if originalSettings.Lighting then
-        for _, v in ipairs(originalSettings.Lighting) do if v then v.Parent = Lighting end end
-        originalSettings.Lighting = nil
-    end
+    if originalSettings.Lighting then for _, v in ipairs(originalSettings.Lighting) do if v then v.Parent = Lighting end end originalSettings.Lighting = nil end
     if originalSettings.GlobalShadows ~= nil then Lighting.GlobalShadows = originalSettings.GlobalShadows end
     if originalSettings.WaterWaveSize then
         local terrain = Workspace:FindFirstChildOfClass("Terrain")
-        if terrain then
-            terrain.WaterWaveSize = originalSettings.WaterWaveSize
-            terrain.WaterWaveSpeed = originalSettings.WaterWaveSpeed
-            terrain.WaterTransparency = originalSettings.WaterTransparency
-        end
+        if terrain then terrain.WaterWaveSize = originalSettings.WaterWaveSize terrain.WaterWaveSpeed = originalSettings.WaterWaveSpeed terrain.WaterTransparency = originalSettings.WaterTransparency end
     end
 end
 
@@ -393,8 +437,8 @@ ScreenGui.ResetOnSpawn = false
 ScreenGui.Parent = G
 
 local MainFrame = Instance.new("Frame")
-MainFrame.Size = UDim2.new(0, 460, 0, 440) -- Уменьшили высоту, так как убрали VIP
-MainFrame.Position = UDim2.new(0.5, -230, 0.5, -220)
+MainFrame.Size = UDim2.new(0, 460, 0, 580) -- Увеличили высоту под наборы
+MainFrame.Position = UDim2.new(0.5, -230, 0.5, -290)
 MainFrame.BackgroundColor3 = Color3.fromRGB(15, 15, 22)
 MainFrame.Active = true
 MainFrame.Parent = ScreenGui
@@ -508,10 +552,45 @@ squadStatusLabel.Font = Enum.Font.GothamMedium
 squadStatusLabel.TextSize = 12
 squadStatusLabel.TextXAlignment = Enum.TextXAlignment.Left
 
--- 2. КАРТОЧКА МЕХАНИКИ + FPS
+-- 2. КАРТОЧКА НАБОРОВ
+local LoadoutCard = Instance.new("Frame", Content)
+LoadoutCard.Size = UDim2.new(1, 0, 0, 160)
+LoadoutCard.Position = UDim2.new(0, 0, 0, 220)
+LoadoutCard.BackgroundColor3 = Color3.fromRGB(25, 25, 35)
+Instance.new("UICorner", LoadoutCard).CornerRadius = UDim.new(0, 8)
+Instance.new("UIStroke", LoadoutCard).Color = Color3.fromRGB(60, 60, 90)
+
+local LC_Title = Instance.new("TextLabel", LoadoutCard)
+LC_Title.Size = UDim2.new(1, -20, 0, 25)
+LC_Title.Position = UDim2.new(0, 10, 0, 5)
+LC_Title.BackgroundTransparency = 1
+LC_Title.Text = "Быстрые наборы (Loadouts)"
+LC_Title.TextColor3 = Color3.fromRGB(220, 220, 255)
+LC_Title.Font = Enum.Font.GothamBold
+LC_Title.TextXAlignment = Enum.TextXAlignment.Left
+
+for i = 1, 3 do
+    local saveBtn = createBtn(LoadoutCard, "Сохранить "..i, UDim2.new(0, 10, 0, 25 + i*30), UDim2.new(0, 120, 0, 25), Color3.fromRGB(60, 60, 80))
+    local loadBtn = createBtn(LoadoutCard, "Надеть "..i, UDim2.new(0, 140, 0, 25 + i*30), UDim2.new(0, 120, 0, 25), Color3.fromRGB(40, 150, 60))
+    
+    saveBtn.MouseButton1Click:Connect(function() SaveLoadout(i) end)
+    loadBtn.MouseButton1Click:Connect(function() LoadLoadout(i) end)
+end
+
+loadoutStatusLabel = Instance.new("TextLabel", LoadoutCard)
+loadoutStatusLabel.Size = UDim2.new(1, -20, 0, 20)
+loadoutStatusLabel.Position = UDim2.new(0, 10, 0, 130)
+loadoutStatusLabel.BackgroundTransparency = 1
+loadoutStatusLabel.Text = "Ожидание..."
+loadoutStatusLabel.TextColor3 = Color3.fromRGB(150, 200, 255)
+loadoutStatusLabel.Font = Enum.Font.GothamMedium
+loadoutStatusLabel.TextSize = 11
+loadoutStatusLabel.TextXAlignment = Enum.TextXAlignment.Left
+
+-- 3. КАРТОЧКА МЕХАНИКИ + FPS
 local QoLCard = Instance.new("Frame", Content)
 QoLCard.Size = UDim2.new(1, 0, 0, 150)
-QoLCard.Position = UDim2.new(0, 0, 0, 220)
+QoLCard.Position = UDim2.new(0, 0, 0, 390)
 QoLCard.BackgroundColor3 = Color3.fromRGB(25, 25, 35)
 Instance.new("UICorner", QoLCard).CornerRadius = UDim.new(0, 8)
 Instance.new("UIStroke", QoLCard).Color = Color3.fromRGB(60, 60, 90)
