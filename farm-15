@@ -1,5 +1,5 @@
 -- ============================================================
--- Sorcerer TD | Squad Hub v4.0 (Full Webhook Logger)
+-- Sorcerer TD | Squad Hub v4.1 (Webhook + Auto-End Toggles)
 -- ============================================================
 local Players = game:GetService("Players")
 local Workspace = game:GetService("Workspace")
@@ -75,7 +75,9 @@ local DefaultSettings = {
     HellStage = 1,
     AutoLoadoutSwitch = true,
     Loadouts = {{}, {}, {}},
-    AutoLeaveState = true, AutoPlayState = true, AntiAFK = true,
+    AutoLeaveState = true, 
+    AutoPlayState = true, 
+    AntiAFK = true,
     FPSBoost = false, AutoLoad = true,
     Scale = 1, PosX = 0.5, PosXOffset = -270, PosY = 0.5, PosYOffset = -220,
     
@@ -554,7 +556,7 @@ local Title = Instance.new("TextLabel", TopBar)
 Title.Size = UDim2.new(1, -100, 1, 0)
 Title.Position = UDim2.new(0, 20, 0, 0)
 Title.BackgroundTransparency = 1
-Title.Text = "Squad Farm | v4.0"
+Title.Text = "Squad Farm | v4.1"
 Title.TextColor3 = Color3.fromRGB(200, 180, 255)
 Title.Font = Enum.Font.GothamBold
 Title.TextSize = 16
@@ -737,6 +739,25 @@ startFarmBtn.MouseButton1Click:Connect(function()
     saveSettings()
     updateStartBtn()
     if Settings.AutoFarmEnabled then task.spawn(RunSquad) else isSquadRunning = false end
+end)
+
+-- Новая карточка для настроек конца матча
+local matchActionsCard = createCard(farmPage, "Действия после матча", 105)
+
+local autoLeaveBtn = createBtn(matchActionsCard, Settings.AutoLeaveState and "Авто-Выход: ВКЛ" or "Авто-Выход: ВЫКЛ", UDim2.new(0, 10, 0, 35), UDim2.new(0, 160, 0, 28), Settings.AutoLeaveState and Color3.fromRGB(50, 200, 100) or Color3.fromRGB(60, 60, 80))
+autoLeaveBtn.MouseButton1Click:Connect(function()
+    Settings.AutoLeaveState = not Settings.AutoLeaveState
+    autoLeaveBtn.Text = Settings.AutoLeaveState and "Авто-Выход: ВКЛ" or "Авто-Выход: ВЫКЛ"
+    autoLeaveBtn.BackgroundColor3 = Settings.AutoLeaveState and Color3.fromRGB(50, 200, 100) or Color3.fromRGB(60, 60, 80)
+    saveSettings()
+end)
+
+local autoPlayBtn = createBtn(matchActionsCard, Settings.AutoPlayState and "Авто-Плей: ВКЛ" or "Авто-Плей: ВЫКЛ", UDim2.new(0, 180, 0, 35), UDim2.new(0, 160, 0, 28), Settings.AutoPlayState and Color3.fromRGB(50, 200, 100) or Color3.fromRGB(60, 60, 80))
+autoPlayBtn.MouseButton1Click:Connect(function()
+    Settings.AutoPlayState = not Settings.AutoPlayState
+    autoPlayBtn.Text = Settings.AutoPlayState and "Авто-Плей: ВКЛ" or "Авто-Плей: ВЫКЛ"
+    autoPlayBtn.BackgroundColor3 = Settings.AutoPlayState and Color3.fromRGB(50, 200, 100) or Color3.fromRGB(60, 60, 80)
+    saveSettings()
 end)
 
 -- ============ TAB 2: WEBHOOK ============
