@@ -1,5 +1,5 @@
 -- ============================================================
--- Sorcerer TD | Squad Hub v3.6 (Loadout Equip Fix)
+-- Sorcerer TD | Squad Hub v3.7 (Perfect Screen Scaling)
 -- ============================================================
 local Players = game:GetService("Players")
 local Workspace = game:GetService("Workspace")
@@ -110,7 +110,7 @@ local El = {
     [3] = {Vector3.new(-371, 17, 2934), Vector3.new(-412, 17, 2971)}
 }
 
--- ============ ЛОГИКА НАБОРОВ (СИНХРОННАЯ) ============
+-- ============ ЛОГИКА НАБОРОВ ============
 local loadoutStatusLabel = nil
 local function SaveLoadout(index)
     if loadoutStatusLabel then loadoutStatusLabel.Text = "Сохранение..." end
@@ -183,7 +183,6 @@ local function RunSquad()
     if isSquadRunning then return end
     isSquadRunning = true
     
-    -- [FIX] Надеваем нужный набор В САМОМ НАЧАЛЕ, находясь в лобби!
     if Settings.AutoLoadoutSwitch then
         local loadoutNum = Settings.IsHellMode and 2 or 1
         if squadStatusLabel then squadStatusLabel.Text = "Надеваю набор "..loadoutNum.."..." end
@@ -468,22 +467,68 @@ MainFrame.ClipsDescendants = true
 
 local UIScale = Instance.new("UIScale")
 UIScale.Parent = MainFrame
+
+-- ============ УЛУЧШЕННОЕ МАСШТАБИРОВАНИЕ ============
 local function getResponsiveScale()
     local cam = workspace.CurrentCamera
     if not cam then return Settings.Scale or 1 end
     local vp = cam.ViewportSize
-    if vp.X < 10 or vp.Y < 10 then return Settings.Scale or 1 end
-    local fitW = (vp.X - 20) / 540
-    local fitH = (vp.Y - 20) / 440
-    return math.max(0.4, math.min(Settings.Scale or 1, fitW, fitH))
+    if vp.X < 100 or vp.Y < 100 then return Settings.Scale or 1 end
+    
+    local baseW, baseH = 540, 440
+    local availableW = vp.X - 40
+    local availableH = vp.Y - 40
+    
+    local fitW = availableW / baseW
+    local fitH = availableH / baseH
+    
+    -- Автоматический масштаб под экран
+    local autoScale = math.min(fitW, fitH)
+    
+    -- Применяем пользовательский масштаб (не даем вылезти за пределы autoScale)
+    local finalScale = math.min(Settings.Scale or 1, autoScale)
+    
+    return math.clamp(finalScale, 0.35, 1.5)
 end
-local function updateResponsive() UIScale.Scale = getResponsiveScale() end
+
+local function clampMainFrame()
+    local cam = workspace.CurrentCamera
+    if not cam then return end
+    local vp = cam.ViewportSize
+    local abs = MainFrame.AbsolutePosition
+    local sz = MainFrame.AbsoluteSize
+    
+    local nx, ny = abs.X, abs.Y
+    
+    if nx < 0 then nx = 0 elseif nx + sz.X > vp.X then nx = vp.X - sz.X end
+    if ny < 0 then ny = 0 elseif ny + sz.Y > vp.Y then ny = vp.Y - sz.Y end
+    
+    if nx ~= abs.X or ny ~= abs.Y then
+        local pos = MainFrame.Position
+        MainFrame.Position = UDim2.new(pos.X.Scale, pos.X.Offset + (nx - abs.X), pos.Y.Scale, pos.Y.Offset + (ny - abs.Y))
+        Settings.PosX = MainFrame.Position.X.Scale
+        Settings.PosXOffset = MainFrame.Position.X.Offset
+        Settings.PosY = MainFrame.Position.Y.Scale
+        Settings.PosYOffset = MainFrame.Position.Y.Offset
+        saveSettings()
+    end
+end
+
+local function updateResponsive()
+    if not UIScale then return end
+    UIScale.Scale = getResponsiveScale()
+    task.defer(clampMainFrame)
+end
+
 task.defer(updateResponsive)
 task.spawn(function()
     local cam = workspace.CurrentCamera
-    if cam then cam:GetPropertyChangedSignal("ViewportSize"):Connect(updateResponsive) end
+    if cam then 
+        cam:GetPropertyChangedSignal("ViewportSize"):Connect(updateResponsive) 
+    end
 end)
 
+-- ============ UI BUILD ============
 local TopBar = Instance.new("Frame", MainFrame)
 TopBar.Size = UDim2.new(1, 0, 0, 45)
 TopBar.BackgroundColor3 = Color3.fromRGB(25, 25, 35)
@@ -494,7 +539,7 @@ local Title = Instance.new("TextLabel", TopBar)
 Title.Size = UDim2.new(1, -100, 1, 0)
 Title.Position = UDim2.new(0, 20, 0, 0)
 Title.BackgroundTransparency = 1
-Title.Text = "Squad Farm | v3.6"
+Title.Text = "Squad Farm | v3.7"
 Title.TextColor3 = Color3.fromRGB(200, 180, 255)
 Title.Font = Enum.Font.GothamBold
 Title.TextSize = 16
@@ -714,7 +759,7 @@ for i = 1, 3 do
     local saveBtn = createBtn(LoadoutCard, "Сохранить "..i, UDim2.new(0, 10, 0, 25 + i*30), UDim2.new(0, 140, 0, 25), Color3.fromRGB(60, 60, 80))
     local loadBtn = createBtn(LoadoutCard, "Надеть "..i, UDim2.new(0, 160, 0, 25 + i*30), UDim2.new(0, 140, 0, 25), Color3.fromRGB(40, 150, 60))
     saveBtn.MouseButton1Click:Connect(function() SaveLoadout(i) end)
-    loadBtn.MouseButton1Click:Connect(function() LoadLoadout(i, true) end) -- Async для UI
+    loadBtn.MouseButton1Click:Connect(function() LoadLoadout(i, true) end)
 end
 
 loadoutStatusLabel = Instance.new("TextLabel", LoadoutCard)
@@ -786,7 +831,7 @@ end)
 
 -- ============ TAB 5: SETTINGS ============
 local settingsPage = Tabs["Settings"]
-local QoLCard = createCard(settingsPage, "Механики", 210)
+local QoLCard = createCard(settingsPage, "Механики", 250)
 
 createBtn(QoLCard, "FPS Boost: "..(Settings.FPSBoost and "ВКЛ" or "ВЫКЛ"), UDim2.new(0, 10, 0, 35), UDim2.new(0, 160, 0, 28), Settings.FPSBoost and Color3.fromRGB(50, 200, 100) or Color3.fromRGB(60, 60, 80)).MouseButton1Click:Connect(function(btn)
     Settings.FPSBoost = not Settings.FPSBoost
@@ -809,6 +854,42 @@ createBtn(QoLCard, "Auto-Load (после ТП): "..(Settings.AutoLoad and "ВК
     btn.BackgroundColor3 = Settings.AutoLoad and Color3.fromRGB(50, 200, 100) or Color3.fromRGB(60, 60, 80)
     saveSettings()
     if Settings.AutoLoad then pcall(function() if queue_on_teleport then queue_on_teleport(string.format('loadstring(game:HttpGet("%s"))()', SCRIPT_URL)) end end) end
+end)
+
+-- Масштаб UI
+local scaleLbl = Instance.new("TextLabel", QoLCard)
+scaleLbl.Size = UDim2.new(1, -20, 0, 20)
+scaleLbl.Position = UDim2.new(0, 10, 0, 120)
+scaleLbl.BackgroundTransparency = 1
+scaleLbl.Text = "Масштаб UI: " .. tostring(math.floor(Settings.Scale * 100)) .. "%"
+scaleLbl.TextColor3 = Color3.fromRGB(200, 200, 255)
+scaleLbl.Font = Enum.Font.GothamMedium
+scaleLbl.TextSize = 12
+scaleLbl.TextXAlignment = Enum.TextXAlignment.Left
+
+local minusScaleBtn = createBtn(QoLCard, "-", UDim2.new(0, 10, 0, 145), UDim2.new(0, 40, 0, 28), Color3.fromRGB(60, 60, 80))
+local plusScaleBtn = createBtn(QoLCard, "+", UDim2.new(0, 60, 0, 145), UDim2.new(0, 40, 0, 28), Color3.fromRGB(60, 60, 80))
+
+local function updateScaleText()
+    scaleLbl.Text = "Масштаб UI: " .. tostring(math.floor(Settings.Scale * 100)) .. "%"
+end
+
+minusScaleBtn.MouseButton1Click:Connect(function() 
+    if Settings.Scale > 0.5 then 
+        Settings.Scale = Settings.Scale - 0.1
+        updateScaleText()
+        updateResponsive()
+        saveSettings() 
+    end 
+end)
+
+plusScaleBtn.MouseButton1Click:Connect(function() 
+    if Settings.Scale < 1.5 then 
+        Settings.Scale = Settings.Scale + 0.1
+        updateScaleText()
+        updateResponsive()
+        saveSettings() 
+    end 
 end)
 
 if Settings.FPSBoost then task.spawn(EnableFPSBoost) end
@@ -930,6 +1011,7 @@ TopBar.InputBegan:Connect(function(input)
                 Settings.PosY = MainFrame.Position.Y.Scale
                 Settings.PosYOffset = MainFrame.Position.Y.Offset
                 saveSettings()
+                task.defer(clampMainFrame)
             end
         end)
     end
