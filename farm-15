@@ -1,5 +1,5 @@
 -- ============================================================
--- Sorcerer TD | Squad Hub v3.5 (1s Delay + Radius Wait)
+-- Sorcerer TD | Squad Hub v3.6 (Loadout Equip Fix)
 -- ============================================================
 local Players = game:GetService("Players")
 local Workspace = game:GetService("Workspace")
@@ -110,7 +110,7 @@ local El = {
     [3] = {Vector3.new(-371, 17, 2934), Vector3.new(-412, 17, 2971)}
 }
 
--- ============ ЛОГИКА НАБОРОВ ============
+-- ============ ЛОГИКА НАБОРОВ (СИНХРОННАЯ) ============
 local loadoutStatusLabel = nil
 local function SaveLoadout(index)
     if loadoutStatusLabel then loadoutStatusLabel.Text = "Сохранение..." end
@@ -134,7 +134,7 @@ local function SaveLoadout(index)
     if loadoutStatusLabel then loadoutStatusLabel.Text = "Набор " .. index .. " сохранен!" end
 end
 
-local function LoadLoadout(index)
+local function LoadLoadout(index, isAsync)
     if loadoutStatusLabel then loadoutStatusLabel.Text = "Загрузка..." end
     refreshData() 
     if not CachedData or not CachedData.Towers then return end
@@ -143,7 +143,8 @@ local function LoadLoadout(index)
         if loadoutStatusLabel then loadoutStatusLabel.Text = "Набор " .. index .. " пуст!" end
         return
     end
-    task.spawn(function()
+    
+    local function doLoad()
         local unequipped = 0
         for uuid, t in pairs(CachedData.Towers) do
             if t.Equipped and R.UnequipTower then
@@ -153,6 +154,7 @@ local function LoadLoadout(index)
             end
         end
         if unequipped > 0 then task.wait(0.5) end
+        
         for slot = 1, 6 do
             local uuid = savedSlots[tostring(slot)]
             if uuid and CachedData.Towers[uuid] and R.EquipTower then
@@ -164,7 +166,13 @@ local function LoadLoadout(index)
         refreshData()
         if loadoutStatusLabel then loadoutStatusLabel.Text = "Набор " .. index .. " надет!" end
         task.delay(3, function() if loadoutStatusLabel then loadoutStatusLabel.Text = "Ожидание..." end end)
-    end)
+    end
+
+    if isAsync ~= false then
+        task.spawn(doLoad)
+    else
+        doLoad()
+    end
 end
 
 -- ============ ЯДРО СКВАДА ============
@@ -175,6 +183,14 @@ local function RunSquad()
     if isSquadRunning then return end
     isSquadRunning = true
     
+    -- [FIX] Надеваем нужный набор В САМОМ НАЧАЛЕ, находясь в лобби!
+    if Settings.AutoLoadoutSwitch then
+        local loadoutNum = Settings.IsHellMode and 2 or 1
+        if squadStatusLabel then squadStatusLabel.Text = "Надеваю набор "..loadoutNum.."..." end
+        LoadLoadout(loadoutNum, false)
+        task.wait(2)
+    end
+
     local hostName = Settings.SquadPlayers[1]
     local allNames = {}
     for i = 1, 4 do
@@ -199,7 +215,7 @@ local function RunSquad()
             
             if allHere then
                 if squadStatusLabel then squadStatusLabel.Text = "Все на спавне! Жду 10 сек..." end
-                task.wait(10) -- Ждем 10 секунд перед стартом
+                task.wait(10)
                 if not isSquadRunning or not Settings.AutoFarmEnabled then break end
                 
                 local stg = Settings.IsHellMode and Settings.HellStage or Settings.NormalStage
@@ -210,7 +226,6 @@ local function RunSquad()
                 local created, TM = false, nil
                 local id = (stg >= 11) and 3 or ((stg >= 6) and 2 or 1)
                 
-                -- Телепорт к лифту
                 tp(El[id][1]) task.wait(0.2) tp(El[id][2]) task.wait(0.4)
                 
                 local hrp = LocalPlayer.Character and LocalPlayer.Character.HumanoidRootPart
@@ -291,7 +306,7 @@ local function RunSquad()
                             break
                         end
                         
-                        if tick() - lobbyStartTime > 20 then -- Ждем 20 секунд
+                        if tick() - lobbyStartTime > 20 then
                             if squadStatusLabel then squadStatusLabel.Text = "Никто не пришел. Выхожу..." end
                             if currentTM:FindFirstChild("Leave") then click(currentTM:FindFirstChild("Leave")) end
                             task.wait(2) break
@@ -318,7 +333,6 @@ local function RunSquad()
             if host and host.Character and host.Character:FindFirstChild("HumanoidRootPart") then
                 local currentPos = host.Character.HumanoidRootPart.Position
                 
-                -- Ищем ближайший лифт к Хосту
                 local closestElId = nil
                 local minDist = 9999
                 for i = 1, 3 do
@@ -326,21 +340,17 @@ local function RunSquad()
                     if dist < minDist then minDist = dist closestElId = i end
                 end
                 
-                -- Если Хост в радиусе 25 метров от лифта
                 if closestElId and minDist <= 25 then
-                    -- Если Хост только что подошел к лифту
                     if lastHostElevator ~= closestElId then
                         lastHostElevator = closestElId
                         if squadStatusLabel then squadStatusLabel.Text = "Хост у лифта "..closestElId.."! Жду 1 сек..." end
-                        task.wait(1) -- Ждем ровно 1 секунду как ты просил!
+                        task.wait(1) 
                     end
                     
-                    -- Пытаемся зайти (с интервалом 4 сек, если не получилось)
                     if tick() - lastAttempt > 4 then
                         lastAttempt = tick()
                         if squadStatusLabel then squadStatusLabel.Text = "Пытаюсь зайти..." end
                         
-                        -- Телепорт к лифту
                         tp(El[closestElId][2])
                         task.wait(0.3)
                         
@@ -359,7 +369,6 @@ local function RunSquad()
                             local targetStg = Settings.IsHellMode and Settings.HellStage or Settings.NormalStage
                             local targetMode = Settings.IsHellMode and "Hellmode" or "Normal"
                             
-                            -- Пытаемся зайти в Хелл или Нормал
                             R.ChooseStage:FireServer(closestTP, targetStg, targetMode, false)
                             task.wait(0.5)
                             local TM = G:FindFirstChild("Story") and G.Story:FindFirstChild("TeleMenu")
@@ -368,19 +377,16 @@ local function RunSquad()
                                 task.wait(0.5)
                             end
                             
-                            -- Проверяем результат
                             task.wait(1)
                             local currentTM = G:FindFirstChild("Story") and G.Story:FindFirstChild("TeleMenu")
                             if currentTM and currentTM.Visible then
                                 local startBtn = currentTM:FindFirstChild("Start")
                                 if startBtn and startBtn.Visible then
-                                    -- Мы случайно создали лобби, выходим!
                                     if squadStatusLabel then squadStatusLabel.Text = "Ошибка: я создал лобби. Выхожу..." end
                                     if currentTM:FindFirstChild("Leave") then click(currentTM:FindFirstChild("Leave")) end
                                     if R.HostLeave then pcall(function() R.HostLeave:FireServer(closestTP) end) end
                                     task.wait(2)
                                 else
-                                    -- Успешно зашли в лобби Хоста
                                     if squadStatusLabel then squadStatusLabel.Text = "Успешно зашел!" end
                                     while currentTM and currentTM.Visible and isSquadRunning do task.wait(1) end
                                     break
@@ -389,7 +395,6 @@ local function RunSquad()
                         end
                     end
                 else
-                    -- Хост отошел от лифта, сбрасываем флаг
                     lastHostElevator = nil
                 end
             end
@@ -489,7 +494,7 @@ local Title = Instance.new("TextLabel", TopBar)
 Title.Size = UDim2.new(1, -100, 1, 0)
 Title.Position = UDim2.new(0, 20, 0, 0)
 Title.BackgroundTransparency = 1
-Title.Text = "Squad Farm | v3.5"
+Title.Text = "Squad Farm | v3.6"
 Title.TextColor3 = Color3.fromRGB(200, 180, 255)
 Title.Font = Enum.Font.GothamBold
 Title.TextSize = 16
@@ -709,7 +714,7 @@ for i = 1, 3 do
     local saveBtn = createBtn(LoadoutCard, "Сохранить "..i, UDim2.new(0, 10, 0, 25 + i*30), UDim2.new(0, 140, 0, 25), Color3.fromRGB(60, 60, 80))
     local loadBtn = createBtn(LoadoutCard, "Надеть "..i, UDim2.new(0, 160, 0, 25 + i*30), UDim2.new(0, 140, 0, 25), Color3.fromRGB(40, 150, 60))
     saveBtn.MouseButton1Click:Connect(function() SaveLoadout(i) end)
-    loadBtn.MouseButton1Click:Connect(function() LoadLoadout(i) end)
+    loadBtn.MouseButton1Click:Connect(function() LoadLoadout(i, true) end) -- Async для UI
 end
 
 loadoutStatusLabel = Instance.new("TextLabel", LoadoutCard)
@@ -771,7 +776,6 @@ createBtn(DebugCard, "Симулировать ПОБЕДУ", UDim2.new(0, 10, 0
             Settings.IsHellMode = true
             Settings.NormalStage = 15
             Settings.HellStage = 1
-            if Settings.AutoLoadoutSwitch then LoadLoadout(2) end
         end
     end
     saveSettings()
@@ -849,7 +853,6 @@ local function handleMatchEnd()
                     Settings.IsHellMode = true
                     Settings.NormalStage = 15
                     Settings.HellStage = 1
-                    if Settings.AutoLoadoutSwitch then LoadLoadout(2) end
                 end
             end
             saveSettings()
