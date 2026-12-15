@@ -1,7 +1,5 @@
 -- ============================================================
--- Sorcerer TD | Squad Hub v4.3
--- (AFK Exit + Host Checks + Smart Rejoin + Webhook Fix + Hell15 Auto)
--- [v4.3] hostLobbyTimeout 20->13, memberLobbyTimeout 20->10
+-- Sorcerer TD | Squad Hub v4.4 (Stable Fix)
 -- ============================================================
 local Players = game:GetService("Players")
 local Workspace = game:GetService("Workspace")
@@ -34,7 +32,7 @@ if preAutoLoad then
     end)
 end
 
--- ============ УМНЫЙ ПОИСК РЕМОУТОВ ============
+-- ============ REMOTE LOOKUP ============
 local function getRemote(...)
     local cur = RS
     for _, name in ipairs({...}) do
@@ -58,7 +56,6 @@ local R = {
     HostLeave = getRemote("Remotes", "Teleporters", "HostLeave")
 }
 
--- ============ КЭШ ДАННЫХ ============
 local CachedData = nil
 local function refreshData()
     if not R.GetAllData then return false end
@@ -106,7 +103,26 @@ pcall(function()
 end)
 local function saveSettings() pcall(function() writefile(SETTINGS_FILE, HttpService:JSONEncode(Settings)) end) end
 
--- ============ ХЕЛПЕРЫ ============
+-- ============ ХЕЛПЕРЫ (с trim + lower) ============
+local function trim(s)
+    if type(s) ~= "string" then return "" end
+    return (s:gsub("^%s+", ""):gsub("%s+$", ""))
+end
+local function sameName(a, b)
+    return string.lower(trim(a)) == string.lower(trim(b))
+end
+local function findPlayer(name)
+    local clean = string.lower(trim(name))
+    if clean == "" then return nil end
+    for _, p in ipairs(Players:GetPlayers()) do
+        if string.lower(p.Name) == clean then return p end
+    end
+    return nil
+end
+local function isLocalHost()
+    return sameName(LocalPlayer.Name, Settings.SquadPlayers[1])
+end
+
 local function click(btn)
     if not btn then return end
     if firesignal then pcall(firesignal, btn.MouseButton1Click) end
@@ -117,8 +133,13 @@ local function tp(pos)
         LocalPlayer.Character:PivotTo(CFrame.new(pos + Vector3.new(0, 3, 0)))
     end
 end
+
+-- Более надёжная проверка лобби: без Base
 local function isInLobby()
-    return (Workspace:FindFirstChild("DisasterEntry") or Workspace:FindFirstChild("PinataTeleporters") or Workspace:FindFirstChild("CullingEntry") or Workspace:FindFirstChild("Base")) ~= nil
+    return Workspace:FindFirstChild("DisasterEntry") ~= nil
+        or Workspace:FindFirstChild("CullingEntry") ~= nil
+        or Workspace:FindFirstChild("EndlessGauntlet") ~= nil
+        or Workspace:FindFirstChild("PinataTeleporters") ~= nil
 end
 
 local El = {
@@ -201,7 +222,7 @@ local function exitAFKZone()
     return did
 end
 
--- ============ ЛОГИКА НАБОРОВ ============
+-- ============ НАБОРЫ ============
 local loadoutStatusLabel = nil
 local function SaveLoadout(index)
     if loadoutStatusLabel then loadoutStatusLabel.Text = "Сохранение..." end
@@ -263,13 +284,21 @@ end
 local isSquadRunning = false
 local squadStatusLabel = nil
 
--- [v4.3] Уменьшено под авто-старт игры (15с)
-local hostLobbyTimeout = 13    -- было 20
-local memberLobbyTimeout = 10  -- было 20
+local hostLobbyTimeout = 13
+local memberLobbyTimeout = 10
+
+local function getSquadList()
+    local list = {}
+    for i = 1, 4 do
+        local n = trim(Settings.SquadPlayers[i])
+        if n ~= "" then table.insert(list, n) end
+    end
+    return list
+end
 
 local function checkAllOnServer(allNames)
     for _, name in ipairs(allNames) do
-        local p = Players:FindFirstChild(name)
+        local p = findPlayer(name)
         if not p or not p.Character or not p.Character:FindFirstChild("HumanoidRootPart") then
             return false, name
         end
@@ -297,25 +326,20 @@ local function RunSquad()
         task.wait(2)
     end
 
-    local hostName = Settings.SquadPlayers[1]
-    local allNames = {}
-    for i = 1, 4 do
-        local name = Settings.SquadPlayers[i]
-        if name and name ~= "" then table.insert(allNames, name) end
-    end
+    local hostName = trim(Settings.SquadPlayers[1])
+    local allNames = getSquadList()
+    local iAmHost = sameName(LocalPlayer.Name, hostName)
 
-    if LocalPlayer.Name == hostName then
+    if iAmHost then
         -- ================== ХОСТ ==================
         if squadStatusLabel then squadStatusLabel.Text = "Жду загрузки всех игроков..." end
         while isSquadRunning do
             if not Settings.AutoFarmEnabled then isSquadRunning = false break end
-
             local ok, missing = checkAllOnServer(allNames)
             if ok then
                 if squadStatusLabel then squadStatusLabel.Text = "Все на сервере. Жду 10 сек..." end
                 task.wait(10)
                 if not isSquadRunning or not Settings.AutoFarmEnabled then break end
-
                 local ok2, missing2 = checkAllOnServer(allNames)
                 if not ok2 then
                     if squadStatusLabel then squadStatusLabel.Text = "Отвалился: "..tostring(missing2)..". Жду..." end
@@ -325,7 +349,6 @@ local function RunSquad()
 
                 local stg = Settings.IsHellMode and Settings.HellStage or Settings.NormalStage
                 local isHell = Settings.IsHellMode
-
                 if squadStatusLabel then squadStatusLabel.Text = "Создаю "..(isHell and "HELL " or "NORMAL ")..stg.."..." end
 
                 local created, TM = false, nil
@@ -369,7 +392,7 @@ local function RunSquad()
                 end
 
                 if created and TM then
-                    if squadStatusLabel then squadStatusLabel.Text = "Лобби создано! Жду вас ("..hostLobbyTimeout.."с)..." end
+                    if squadStatusLabel then squadStatusLabel.Text = "Лобби создано! Жду ("..hostLobbyTimeout.."с)..." end
                     local lobbyStartTime = tick()
                     local lastStatusUpdate = 0
                     while isSquadRunning do
@@ -387,9 +410,9 @@ local function RunSquad()
                         local arrived, total = 0, 0
                         if hostHrp then
                             for _, name in ipairs(allNames) do
-                                if name ~= LocalPlayer.Name then
+                                if not sameName(name, LocalPlayer.Name) then
                                     total = total + 1
-                                    local p = Players:FindFirstChild(name)
+                                    local p = findPlayer(name)
                                     if p and p.Character and p.Character:FindFirstChild("HumanoidRootPart") then
                                         if (p.Character.HumanoidRootPart.Position - hostHrp.Position).Magnitude <= 15 then
                                             arrived = arrived + 1
@@ -436,7 +459,7 @@ local function RunSquad()
         while isSquadRunning do
             task.wait(0.25)
             if not Settings.AutoFarmEnabled then isSquadRunning = false break end
-            local host = Players:FindFirstChild(hostName)
+            local host = findPlayer(hostName)
             if not (host and host.Character and host.Character:FindFirstChild("HumanoidRootPart")) then
                 task.wait(1); continue
             end
@@ -444,7 +467,6 @@ local function RunSquad()
             local currentPos = host.Character.HumanoidRootPart.Position
             local closestElId, minDist = findClosestElevator(currentPos)
 
-            -- Проверка: мы в лобби Хоста?
             local TM = G:FindFirstChild("Story") and G.Story:FindFirstChild("TeleMenu")
             local inHostLobby = TM and TM.Visible and not TM:FindFirstChild("Start")
             if inHostLobby then
@@ -527,7 +549,7 @@ local function RunSquad()
     end
 end
 
--- ============ MEGA FPS BOOST ============
+-- ============ FPS BOOST ============
 local originalSettings = {}
 local fpsConnection = nil
 local function stripObject(v)
@@ -645,7 +667,7 @@ local Title = Instance.new("TextLabel", TopBar)
 Title.Size = UDim2.new(1, -100, 1, 0)
 Title.Position = UDim2.new(0, 20, 0, 0)
 Title.BackgroundTransparency = 1
-Title.Text = "Squad Farm | v4.3"
+Title.Text = "Squad Farm | v4.4"
 Title.TextColor3 = Color3.fromRGB(200, 180, 255)
 Title.Font = Enum.Font.GothamBold
 Title.TextSize = 16
@@ -783,10 +805,9 @@ addTabButton("Loadouts")
 addTabButton("Debug")
 addTabButton("Settings")
 
--- ============ TAB 1: AUTO-FARM ============
+-- ============ AUTO-FARM ============
 local farmPage = Tabs["Auto-Farm"]
 local FarmCard = createCard(farmPage, "Автоматический фарм", 180)
-
 local statusLbl = Instance.new("TextLabel", FarmCard)
 statusLbl.Size = UDim2.new(1, -20, 0, 40)
 statusLbl.Position = UDim2.new(0, 10, 0, 30)
@@ -831,7 +852,6 @@ startFarmBtn.MouseButton1Click:Connect(function()
 end)
 
 local matchActionsCard = createCard(farmPage, "Действия после матча", 105)
-
 local autoLeaveBtn = createBtn(matchActionsCard, Settings.AutoLeaveState and "Авто-Выход: ВКЛ" or "Авто-Выход: ВЫКЛ", UDim2.new(0, 10, 0, 35), UDim2.new(0, 160, 0, 28), Settings.AutoLeaveState and Color3.fromRGB(50, 200, 100) or Color3.fromRGB(60, 60, 80))
 autoLeaveBtn.MouseButton1Click:Connect(function()
     Settings.AutoLeaveState = not Settings.AutoLeaveState
@@ -859,10 +879,9 @@ local function refreshMatchActionButtons()
     end
 end
 
--- ============ TAB 2: WEBHOOK ============
+-- ============ WEBHOOK ============
 local whPage = Tabs["Webhook"]
 local mainWhCard = createCard(whPage, "Настройки логирования", 165)
-
 local whToggleBtn = createBtn(mainWhCard, Settings.WebhookEnabled and "Webhooks: ВКЛ" or "Webhooks: ВЫКЛ", UDim2.new(0, 10, 0, 35), UDim2.new(0, 160, 0, 28), Settings.WebhookEnabled and Color3.fromRGB(50, 200, 100) or Color3.fromRGB(60, 60, 80))
 whToggleBtn.MouseButton1Click:Connect(function()
     Settings.WebhookEnabled = not Settings.WebhookEnabled
@@ -926,10 +945,9 @@ createURLBox(urlsCard, "Scroll:", "WebhookScrollURL", 175)
 createURLBox(urlsCard, "Hell 15:", "WebhookHell15URL", 210)
 createURLBox(urlsCard, "Сквад развалился:", "WebhookSquadSplitURL", 245)
 
--- ============ TAB 3: SQUAD ============
+-- ============ SQUAD ============
 local squadPage = Tabs["Squad"]
 local SquadCard = createCard(squadPage, "Игроки (1 - Хост)", 195)
-
 for i = 1, 4 do
     local box = Instance.new("TextBox", SquadCard)
     box.Size = UDim2.new(0, 180, 0, 30)
@@ -941,7 +959,11 @@ for i = 1, 4 do
     box.Font = Enum.Font.GothamMedium
     box.TextSize = 13
     Instance.new("UICorner", box).CornerRadius = UDim.new(0, 6)
-    box.FocusLost:Connect(function() Settings.SquadPlayers[i] = box.Text saveSettings() end)
+    box.FocusLost:Connect(function()
+        Settings.SquadPlayers[i] = trim(box.Text)
+        box.Text = Settings.SquadPlayers[i]
+        saveSettings()
+    end)
 end
 
 squadStatusLabel = Instance.new("TextLabel", SquadCard)
@@ -954,17 +976,15 @@ squadStatusLabel.Font = Enum.Font.GothamMedium
 squadStatusLabel.TextSize = 12
 squadStatusLabel.TextXAlignment = Enum.TextXAlignment.Left
 
--- ============ TAB 4: LOADOUTS ============
+-- ============ LOADOUTS ============
 local loadoutPage = Tabs["Loadouts"]
 local LoadoutCard = createCard(loadoutPage, "Быстрые наборы", 160)
-
 for i = 1, 3 do
     local saveBtn = createBtn(LoadoutCard, "Сохранить "..i, UDim2.new(0, 10, 0, 25 + i*30), UDim2.new(0, 140, 0, 25), Color3.fromRGB(60, 60, 80))
     local loadBtn = createBtn(LoadoutCard, "Надеть "..i, UDim2.new(0, 160, 0, 25 + i*30), UDim2.new(0, 140, 0, 25), Color3.fromRGB(40, 150, 60))
     saveBtn.MouseButton1Click:Connect(function() SaveLoadout(i) end)
     loadBtn.MouseButton1Click:Connect(function() LoadLoadout(i, true) end)
 end
-
 loadoutStatusLabel = Instance.new("TextLabel", LoadoutCard)
 loadoutStatusLabel.Size = UDim2.new(1, -20, 0, 20)
 loadoutStatusLabel.Position = UDim2.new(0, 10, 0, 130)
@@ -975,10 +995,9 @@ loadoutStatusLabel.Font = Enum.Font.GothamMedium
 loadoutStatusLabel.TextSize = 11
 loadoutStatusLabel.TextXAlignment = Enum.TextXAlignment.Left
 
--- ============ TAB 5: DEBUG ============
+-- ============ DEBUG ============
 local debugPage = Tabs["Debug"]
 local DebugCard = createCard(debugPage, "Ручная настройка прогресса", 180)
-
 local normalBox = Instance.new("TextBox", DebugCard)
 normalBox.Size = UDim2.new(0, 70, 0, 28)
 normalBox.Position = UDim2.new(0, 10, 0, 35)
@@ -1032,7 +1051,7 @@ createBtn(DebugCard, "Симулировать ПОБЕДУ", UDim2.new(0, 10, 0
     hellBox.Text = tostring(Settings.HellStage)
 end)
 
--- ============ TAB 6: SETTINGS ============
+-- ============ SETTINGS ============
 local settingsPage = Tabs["Settings"]
 local QoLCard = createCard(settingsPage, "Механики", 320)
 
@@ -1091,8 +1110,11 @@ end)
 
 if Settings.FPSBoost then task.spawn(EnableFPSBoost) end
 
--- ============ END SCREEN LOGIC & WEBHOOKS ============
+-- ============ END SCREEN LOGIC (дедупликация) ============
 local MatchEnded = false
+local lastEndScreen = nil   -- ссылка на текущий обработанный экран
+local matchResultSent = false
+
 local function forceClick(btn)
     if not btn then return end
     if firesignal then pcall(firesignal, btn.MouseButton1Click); pcall(firesignal, btn.Activated) end
@@ -1116,6 +1138,8 @@ local function handleMatchEnd()
             task.wait(1)
         end
         if not endScreen or not endScreen.Visible then MatchEnded = false; return end
+        if endScreen == lastEndScreen then MatchEnded = false; return end -- уже обработан этот экран
+        lastEndScreen = endScreen
         task.wait(1.5)
 
         local isVictory = false
@@ -1124,8 +1148,6 @@ local function handleMatchEnd()
         end
 
         local prevHellStage = Settings.HellStage
-        local wasHell = Settings.IsHellMode
-
         if isVictory then
             if Settings.IsHellMode and Settings.HellStage == 15 then
                 sendMatchWebhook(Settings.WebhookHell15URL, "🔥 HELL 15 COMPLETED!", "**Игрок:** " .. LocalPlayer.Name .. "\n**Статус:** ПОБЕДА В ХЕЛЛ 15!", 16711680)
@@ -1140,7 +1162,7 @@ local function handleMatchEnd()
                     Settings.AutoPlayState = true
                     saveSettings()
                     refreshMatchActionButtons()
-                    if squadStatusLabel then squadStatusLabel.Text = "15 Hell! Авто-Выход отключен, фармлю дальше" end
+                    if squadStatusLabel then squadStatusLabel.Text = "15 Hell! Авто-Выход выключен" end
                 end
             else
                 Settings.NormalStage = Settings.NormalStage + 1
@@ -1156,6 +1178,7 @@ local function handleMatchEnd()
             sendMatchWebhook(Settings.WebhookLoseURL, "💀 Game Over", "**Игрок:** " .. LocalPlayer.Name .. "\n**Режим:** " .. (Settings.IsHellMode and "Hell " or "Normal ") .. (Settings.IsHellMode and Settings.HellStage or Settings.NormalStage), 16711680)
         end
 
+        -- Действия после матча
         if Settings.AutoPlayState and not Settings.AutoLeaveState then
             local replayBtn = endScreen:FindFirstChild("Replay", true)
             if replayBtn then
@@ -1164,14 +1187,8 @@ local function handleMatchEnd()
                     task.wait(0.5)
                     if not endScreen.Visible then break end
                 end
-                local t0 = tick()
-                while endScreen.Visible and tick() - t0 < 5 do task.wait(0.2) end
-                MatchEnded = false
-                return
             end
-        end
-
-        if Settings.AutoLeaveState then
+        elseif Settings.AutoLeaveState then
             local exitBtn = endScreen:FindFirstChild("Exit", true)
             if exitBtn then
                 for i = 1, 5 do
@@ -1180,12 +1197,20 @@ local function handleMatchEnd()
                     if not endScreen.Visible then break end
                 end
             end
-            local t0 = tick()
-            while endScreen.Visible and tick() - t0 < 5 do task.wait(0.2) end
-            task.wait(1)
-            if Settings.AutoFarmEnabled then isSquadRunning = false end
         end
 
+        -- Ждём, пока экран исчезнет (чтобы не было дублей)
+        local t0 = tick()
+        while endScreen and endScreen.Parent and endScreen.Visible and tick() - t0 < 8 do
+            task.wait(0.25)
+        end
+        task.wait(1)
+
+        if Settings.AutoLeaveState and Settings.AutoFarmEnabled then
+            isSquadRunning = false
+        end
+
+        lastEndScreen = nil
         MatchEnded = false
     end)
 end
@@ -1241,6 +1266,7 @@ LocalPlayer.Idled:Connect(function()
     end
 end)
 
+-- Авто-фарм: запуск RunSquad, когда мы в лобби
 task.spawn(function()
     while task.wait(3) do
         if Settings.AutoFarmEnabled and not MatchEnded and isInLobby() then
@@ -1249,6 +1275,7 @@ task.spawn(function()
     end
 end)
 
+-- Авто-выход из АФК-зоны
 task.spawn(function()
     while task.wait(1) do
         pcall(function()
@@ -1267,27 +1294,49 @@ task.spawn(function()
     end
 end)
 
+-- ============ WEBHOOK: СКВАД РАЗВАЛИЛСЯ (исправлено) ============
+local lastSplitMissing = nil
+local lastSplitTime = 0
+local missingSince = nil
+local SPLIT_GRACE = 15       -- сколько секунд игрок должен отсутствовать
+local SPLIT_COOLDOWN = 60    -- анти-спам
+
 task.spawn(function()
-    while task.wait(15) do
+    while task.wait(5) do
         pcall(function()
             if not Settings.WebhookEnabled or not Settings.WebhookSquadSplit then return end
             if not Settings.AutoFarmEnabled then return end
-            if not isInLobby() then return end
-            local hostName = Settings.SquadPlayers[1]
-            if LocalPlayer.Name == hostName then return end
+            if not isInLobby() then missingSince = nil; return end
+            if isLocalHost() then missingSince = nil; return end  -- хост сам не проверяет
+            
+            local hostName = trim(Settings.SquadPlayers[1])
+            if hostName == "" then missingSince = nil; return end
+
             local missing = nil
-            for i = 1, 4 do
-                local name = Settings.SquadPlayers[i]
-                if name and name ~= "" and not Players:FindFirstChild(name) then
-                    missing = name; break
+            for _, name in ipairs(getSquadList()) do
+                if not sameName(name, LocalPlayer.Name) then
+                    if not findPlayer(name) then missing = name; break end
                 end
             end
+
             if missing then
-                local url = Settings.WebhookSquadSplitURL ~= "" and Settings.WebhookSquadSplitURL or Settings.WebhookLoseURL
-                if tick() - lastMatchWebhookTime > WEBHOOK_COOLDOWN then
-                    lastMatchWebhookTime = tick()
-                    sendWebhook(url, "💔 Сквад развалился", "**Игрок:** " .. LocalPlayer.Name .. "\n**Отсутствует:** " .. missing .. "\n**Режим:** " .. (Settings.IsHellMode and "Hell " or "Normal ") .. (Settings.IsHellMode and Settings.HellStage or Settings.NormalStage), 16753920)
+                if not missingSince then missingSince = tick() end
+                if tick() - missingSince >= SPLIT_GRACE then
+                    local shouldSend = (lastSplitMissing ~= missing) or (tick() - lastSplitTime > SPLIT_COOLDOWN)
+                    if shouldSend then
+                        lastSplitMissing = missing
+                        lastSplitTime = tick()
+                        local url = Settings.WebhookSquadSplitURL ~= "" and Settings.WebhookSquadSplitURL or Settings.WebhookLoseURL
+                        sendWebhook(url, "💔 Сквад развалился",
+                            "**Игрок:** " .. LocalPlayer.Name ..
+                            "\n**Отсутствует:** " .. missing ..
+                            "\n**Режим:** " .. (Settings.IsHellMode and "Hell " or "Normal ") .. (Settings.IsHellMode and Settings.HellStage or Settings.NormalStage),
+                            16753920)
+                    end
                 end
+            else
+                missingSince = nil
+                if lastSplitMissing then lastSplitMissing = nil end
             end
         end)
     end
