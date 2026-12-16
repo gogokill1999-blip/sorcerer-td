@@ -1,0 +1,237 @@
+-- ============================================================
+-- Sorcerer TD | Auto-Ability v1.0
+-- ============================================================
+local RS = game:GetService("ReplicatedStorage")
+local Workspace = game:GetService("Workspace")
+local Players = game:GetService("Players")
+local LocalPlayer = Players.LocalPlayer
+local G = LocalPlayer:WaitForChild("PlayerGui")
+
+local towersRemotes = RS:FindFirstChild("Remotes") and RS.Remotes:FindFirstChild("Towers")
+local towersFolder = Workspace:FindFirstChild("Towers")
+
+if not towersRemotes or not towersFolder then
+    warn("Не найдены Remotes.Towers или Workspace.Towers")
+    return
+end
+
+-- ============ НАСТРОЙКИ ============
+local Config = {
+    Enabled = true,
+    Mode = "Priority", -- "Priority" | "All"
+    ArgMode = "Model", -- "Model" | "Name"
+    Interval = 1.0,
+    FireAllFromAllFolders = false, -- если true — жмёт все ремоуты у всех типов, даже если нет юнита
+}
+
+-- ============ ФИЛЬТРЫ ============
+local BAD_WORDS = {
+    "anim", "cutscene", "vfx", "effect", "hit", "end", "start", "appear",
+    "spawn", "leave", "arrive", "clone", "success", "failed", "death",
+    "projectile", "line", "barrage" -- barrage у ProjectionSorcerer — визуал/второстепенное, но можно убрать если нужно
+}
+
+local PRIORITY_NAMES = {
+    "Ultimate", "Ult", "Ability", "Domain", "DomainActive", "HakariDomain",
+    "Burst", "Rage", "Megaphone", "Chakram", "Boogie", "Celebration", "FocusBlackflash"
+}
+
+local function isBadName(name)
+    local l = string.lower(name)
+    for _, w in ipairs(BAD_WORDS) do
+        if string.find(l, w, 1, true) then return true end
+    end
+    return false
+end
+
+local function isPriority(name)
+    for _, p in ipairs(PRIORITY_NAMES) do
+        if string.lower(name) == string.lower(p) then return true end
+    end
+    return false
+end
+
+-- ============ СБОР ДОСТУПНЫХ РЕМОУТОВ ПО ТИПАМ ============
+local function getAbilityRemotes(towerType)
+    local folder = towersRemotes:FindFirstChild(towerType)
+    if not folder then return {} end
+    local list = {}
+    for _, r in ipairs(folder:GetChildren()) do
+        if r:IsA("RemoteEvent") then
+            if Config.Mode == "Priority" then
+                if isPriority(r.Name) and not isBadName(r.Name) then
+                    table.insert(list, r)
+                end
+            else
+                if not isBadName(r.Name) then
+                    table.insert(list, r)
+                end
+            end
+        end
+    end
+    return list
+end
+
+-- ============ ПОИСК ЮНИТОВ НА КАРТЕ ============
+local function getPlacedUnits()
+    local units = {}
+    if not towersFolder then return units end
+    for _, obj in ipairs(towersFolder:GetChildren()) do
+        if obj:IsA("Model") then
+            -- проверяем, что имя заканчивается на цифру (Slot), например ProjectionSorcerer6
+            local typeName, num = obj.Name:match("^(.+)(%d+)$")
+            if typeName and num then
+                table.insert(units, {model = obj, typeName = typeName, slot = num})
+            end
+        end
+    end
+    return units
+end
+
+-- ============ ВЫЗОВ ============
+local lastFired = "—"
+local function fireAbilitiesForUnit(unit)
+    local remotes = getAbilityRemotes(unit.typeName)
+    if #remotes == 0 then return 0 end
+    local arg = (Config.ArgMode == "Model") and unit.model or unit.model.Name
+    local fired = 0
+    for _, rem in ipairs(remotes) do
+        pcall(function()
+            rem:FireServer(arg)
+        end)
+        fired = fired + 1
+        task.wait(0.05) -- маленькая пауза чтобы не крашить Delta
+    end
+    if fired > 0 then
+        lastFired = ("%s (%d рем.)"):format(unit.model.Name, fired)
+    end
+    return fired
+end
+
+-- ============ ОСНОВНОЙ ЦИКЛ ============
+task.spawn(function()
+    while task.wait(Config.Interval) do
+        if not Config.Enabled then continue end
+        local units = getPlacedUnits()
+        if #units == 0 then continue end
+
+        local totalFired = 0
+        for _, unit in ipairs(units) do
+            if not Config.Enabled then break end
+            totalFired = totalFired + fireAbilitiesForUnit(unit)
+        end
+
+        if Config.Debug and debugLabel then
+            debugLabel.Text = ("Последнее: %s | всего: %d"):format(lastFired, totalFired)
+        end
+    end
+end)
+
+-- ============ UI ============
+local sg = Instance.new("ScreenGui")
+sg.Name = "AutoAbilityUI"
+sg.ResetOnSpawn = false
+sg.Parent = G
+
+local frame = Instance.new("Frame")
+frame.Size = UDim2.new(0, 260, 0, 190)
+frame.Position = UDim2.new(0, 20, 0.5, -95)
+frame.BackgroundColor3 = Color3.fromRGB(15, 15, 22)
+frame.Active = true
+frame.Parent = sg
+Instance.new("UICorner", frame).CornerRadius = UDim.new(0, 10)
+Instance.new("UIStroke", frame).Color = Color3.fromRGB(120, 80, 255)
+
+local title = Instance.new("TextLabel")
+title.Size = UDim2.new(1, -20, 0, 25)
+title.Position = UDim2.new(0, 10, 0, 5)
+title.BackgroundTransparency = 1
+title.Text = "Auto-Ability v1.0"
+title.TextColor3 = Color3.fromRGB(200, 180, 255)
+title.Font = Enum.Font.GothamBold
+title.TextSize = 13
+title.TextXAlignment = Enum.TextXAlignment.Left
+title.Parent = frame
+
+local function mkBtn(text, y, color)
+    local b = Instance.new("TextButton")
+    b.Size = UDim2.new(1, -20, 0, 26)
+    b.Position = UDim2.new(0, 10, 0, y)
+    b.BackgroundColor3 = color
+    b.Text = text
+    b.TextColor3 = Color3.new(1, 1, 1)
+    b.Font = Enum.Font.GothamBold
+    b.TextSize = 11
+    b.Parent = frame
+    Instance.new("UICorner", b).CornerRadius = UDim.new(0, 6)
+    return b
+end
+
+local enabledBtn = mkBtn("", 35, Color3.fromRGB(200, 60, 60))
+local modeBtn = mkBtn("", 65, Color3.fromRGB(60, 60, 80))
+local argBtn = mkBtn("", 95, Color3.fromRGB(60, 60, 80))
+local intervalBtn = mkBtn("", 125, Color3.fromRGB(60, 60, 80))
+
+local debugLabel = Instance.new("TextLabel")
+debugLabel.Size = UDim2.new(1, -20, 0, 30)
+debugLabel.Position = UDim2.new(0, 10, 0, 155)
+debugLabel.BackgroundTransparency = 1
+debugLabel.Text = "Ожидание..."
+debugLabel.TextColor3 = Color3.fromRGB(150, 220, 255)
+debugLabel.Font = Enum.Font.GothamMedium
+debugLabel.TextSize = 10
+debugLabel.TextXAlignment = Enum.TextXAlignment.Left
+debugLabel.TextWrapped = true
+debugLabel.Parent = frame
+
+local function refreshUI()
+    enabledBtn.Text = Config.Enabled and "Auto-Ability: ВКЛ" or "Auto-Ability: ВЫКЛ"
+    enabledBtn.BackgroundColor3 = Config.Enabled and Color3.fromRGB(60, 180, 60) or Color3.fromRGB(200, 60, 60)
+    modeBtn.Text = "Режим: " .. Config.Mode
+    argBtn.Text = "Аргумент: " .. Config.ArgMode
+    intervalBtn.Text = ("Интервал: %.1fс"):format(Config.Interval)
+end
+
+enabledBtn.MouseButton1Click:Connect(function()
+    Config.Enabled = not Config.Enabled
+    refreshUI()
+end)
+modeBtn.MouseButton1Click:Connect(function()
+    Config.Mode = (Config.Mode == "Priority") and "All" or "Priority"
+    refreshUI()
+end)
+argBtn.MouseButton1Click:Connect(function()
+    Config.ArgMode = (Config.ArgMode == "Model") and "Name" or "Model"
+    refreshUI()
+end)
+intervalBtn.MouseButton1Click:Connect(function()
+    if Config.Interval <= 0.5 then Config.Interval = 1
+    elseif Config.Interval < 1 then Config.Interval = 2
+    elseif Config.Interval < 2 then Config.Interval = 3
+    else Config.Interval = 0.5 end
+    refreshUI()
+end)
+
+-- Перетаскивание
+local dragging, dragInput, dragStart, startPos
+frame.InputBegan:Connect(function(input)
+    if input.UserInputType == Enum.UserInputType.MouseButton1 or input.UserInputType == Enum.UserInputType.Touch then
+        dragging = true; dragStart = input.Position; startPos = frame.Position
+        input.Changed:Connect(function()
+            if input.UserInputState == Enum.UserInputState.End then dragging = false end
+        end)
+    end
+end)
+frame.InputChanged:Connect(function(input)
+    if input.UserInputType == Enum.UserInputType.MouseMovement or input.UserInputType == Enum.UserInputType.Touch then dragInput = input end
+end)
+UserInputService = game:GetService("UserInputService")
+UserInputService.InputChanged:Connect(function(input)
+    if input == dragInput and dragging then
+        local delta = input.Position - dragStart
+        frame.Position = UDim2.new(startPos.X.Scale, startPos.X.Offset + delta.X, startPos.Y.Scale, startPos.Y.Offset + delta.Y)
+    end
+end)
+
+refreshUI()
+print("✅ Auto-Ability v1.0 загружен. Панель слева.")
