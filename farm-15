@@ -1,5 +1,5 @@
 -- ============================================================
--- Sorcerer TD | Squad Hub v4.4 (Stable Fix)
+-- Sorcerer TD | Squad Hub v4.5 (Auto-Ability Integrated)
 -- ============================================================
 local Players = game:GetService("Players")
 local Workspace = game:GetService("Workspace")
@@ -82,6 +82,12 @@ local DefaultSettings = {
     AutoLoad = true,
     Scale = 1, PosX = 0.5, PosXOffset = -270, PosY = 0.5, PosYOffset = -220,
 
+    -- Auto-Ability
+    AutoAbilityEnabled = true,
+    AutoAbilityMode = "All",
+    AutoAbilityArgMode = "Model",
+    AutoAbilityInterval = 1.0,
+
     WebhookEnabled = true,
     WebhookRewards = true,
     WebhookSquadSplit = true,
@@ -134,7 +140,6 @@ local function tp(pos)
     end
 end
 
--- Более надёжная проверка лобби: без Base
 local function isInLobby()
     return Workspace:FindFirstChild("DisasterEntry") ~= nil
         or Workspace:FindFirstChild("CullingEntry") ~= nil
@@ -667,7 +672,7 @@ local Title = Instance.new("TextLabel", TopBar)
 Title.Size = UDim2.new(1, -100, 1, 0)
 Title.Position = UDim2.new(0, 20, 0, 0)
 Title.BackgroundTransparency = 1
-Title.Text = "Squad Farm | v4.4"
+Title.Text = "Squad Farm | v4.5"
 Title.TextColor3 = Color3.fromRGB(200, 180, 255)
 Title.Font = Enum.Font.GothamBold
 Title.TextSize = 16
@@ -878,6 +883,57 @@ local function refreshMatchActionButtons()
         autoPlayBtn.BackgroundColor3 = Settings.AutoPlayState and Color3.fromRGB(50, 200, 100) or Color3.fromRGB(60, 60, 80)
     end
 end
+
+-- ============ AUTO-ABILITY UI ============
+local abilityCard = createCard(farmPage, "Авто-Способности (Abilities)", 150)
+local abEnabledBtn = createBtn(abilityCard, Settings.AutoAbilityEnabled and "Авто-Способности: ВКЛ" or "Авто-Способности: ВЫКЛ", UDim2.new(0, 10, 0, 35), UDim2.new(0, 160, 0, 28), Settings.AutoAbilityEnabled and Color3.fromRGB(50, 200, 100) or Color3.fromRGB(200, 60, 60))
+local abModeBtn = createBtn(abilityCard, "Режим: " .. Settings.AutoAbilityMode, UDim2.new(0, 180, 0, 35), UDim2.new(0, 160, 0, 28), Color3.fromRGB(60, 60, 80))
+local abArgBtn = createBtn(abilityCard, "Аргумент: " .. Settings.AutoAbilityArgMode, UDim2.new(0, 10, 0, 75), UDim2.new(0, 160, 0, 28), Color3.fromRGB(60, 60, 80))
+local abIntBtn = createBtn(abilityCard, ("Интервал: %.1fс"):format(Settings.AutoAbilityInterval), UDim2.new(0, 180, 0, 75), UDim2.new(0, 160, 0, 28), Color3.fromRGB(60, 60, 80))
+local abStatusLbl = Instance.new("TextLabel", abilityCard)
+abStatusLbl.Size = UDim2.new(1, -20, 0, 20)
+abStatusLbl.Position = UDim2.new(0, 10, 0, 115)
+abStatusLbl.BackgroundTransparency = 1
+abStatusLbl.Text = "Ожидание..."
+abStatusLbl.TextColor3 = Color3.fromRGB(150, 220, 255)
+abStatusLbl.Font = Enum.Font.GothamMedium
+abStatusLbl.TextSize = 11
+abStatusLbl.TextXAlignment = Enum.TextXAlignment.Left
+
+local function refreshAbilityUI()
+    abEnabledBtn.Text = Settings.AutoAbilityEnabled and "Авто-Способности: ВКЛ" or "Авто-Способности: ВЫКЛ"
+    abEnabledBtn.BackgroundColor3 = Settings.AutoAbilityEnabled and Color3.fromRGB(50, 200, 100) or Color3.fromRGB(200, 60, 60)
+    abModeBtn.Text = "Режим: " .. Settings.AutoAbilityMode
+    abArgBtn.Text = "Аргумент: " .. Settings.AutoAbilityArgMode
+    abIntBtn.Text = ("Интервал: %.1fс"):format(Settings.AutoAbilityInterval)
+end
+
+abEnabledBtn.MouseButton1Click:Connect(function()
+    Settings.AutoAbilityEnabled = not Settings.AutoAbilityEnabled
+    refreshAbilityUI()
+    saveSettings()
+end)
+abModeBtn.MouseButton1Click:Connect(function()
+    Settings.AutoAbilityMode = (Settings.AutoAbilityMode == "All") and "Priority" or "All"
+    refreshAbilityUI()
+    saveSettings()
+end)
+abArgBtn.MouseButton1Click:Connect(function()
+    if Settings.AutoAbilityArgMode == "Model" then Settings.AutoAbilityArgMode = "Name"
+    else Settings.AutoAbilityArgMode = "Model" end
+    refreshAbilityUI()
+    saveSettings()
+end)
+abIntBtn.MouseButton1Click:Connect(function()
+    local i = Settings.AutoAbilityInterval
+    if i <= 0.5 then Settings.AutoAbilityInterval = 1
+    elseif i < 1 then Settings.AutoAbilityInterval = 2
+    elseif i < 2 then Settings.AutoAbilityInterval = 3
+    else Settings.AutoAbilityInterval = 0.5 end
+    refreshAbilityUI()
+    saveSettings()
+end)
+refreshAbilityUI()
 
 -- ============ WEBHOOK ============
 local whPage = Tabs["Webhook"]
@@ -1110,10 +1166,89 @@ end)
 
 if Settings.FPSBoost then task.spawn(EnableFPSBoost) end
 
--- ============ END SCREEN LOGIC (дедупликация) ============
+-- ============ AUTO-ABILITY CORE ============
+local towersRemotes = RS:FindFirstChild("Remotes") and RS.Remotes:FindFirstChild("Towers")
+local towersFolder = Workspace:FindFirstChild("Towers")
+
+local BAD_WORDS = {
+    "anim", "cutscene", "vfx", "effect", "hit", "end", "start", "appear",
+    "spawn", "leave", "arrive", "clone", "success", "failed", "death",
+    "projectile", "line", "barrage"
+}
+local PRIORITY_NAMES = {
+    "Ultimate", "Ult", "Ability", "Domain", "DomainActive", "HakariDomain",
+    "Burst", "Rage", "Megaphone", "Chakram", "Boogie", "Celebration", "FocusBlackflash"
+}
+
+local function isBadAbilityName(name)
+    local l = string.lower(name)
+    for _, w in ipairs(BAD_WORDS) do
+        if string.find(l, w, 1, true) then return true end
+    end
+    return false
+end
+
+local function isPriorityAbility(name)
+    for _, p in ipairs(PRIORITY_NAMES) do
+        if string.lower(name) == string.lower(p) then return true end
+    end
+    return false
+end
+
+local function getPlacedUnits()
+    local units = {}
+    if not towersFolder then return units end
+    for _, obj in ipairs(towersFolder:GetChildren()) do
+        if obj:IsA("Model") then
+            local typeName, num = obj.Name:match("^(.+)(%d+)$")
+            if typeName and num then
+                table.insert(units, {model = obj, typeName = typeName, slot = num})
+            end
+        end
+    end
+    return units
+end
+
+local function getAbilityRemotes(towerType)
+    local folder = towersRemotes and towersRemotes:FindFirstChild(towerType)
+    if not folder then return {} end
+    local list = {}
+    for _, r in ipairs(folder:GetChildren()) do
+        if r:IsA("RemoteEvent") then
+            if Settings.AutoAbilityMode == "Priority" then
+                if isPriorityAbility(r.Name) and not isBadAbilityName(r.Name) then
+                    table.insert(list, r)
+                end
+            else
+                if not isBadAbilityName(r.Name) then
+                    table.insert(list, r)
+                end
+            end
+        end
+    end
+    return list
+end
+
+local lastAbilityFired = "—"
+local function fireAbilitiesForUnit(unit)
+    local remotes = getAbilityRemotes(unit.typeName)
+    if #remotes == 0 then return 0 end
+    local arg = (Settings.AutoAbilityArgMode == "Model") and unit.model or unit.model.Name
+    local fired = 0
+    for _, rem in ipairs(remotes) do
+        pcall(function() rem:FireServer(arg) end)
+        fired = fired + 1
+        task.wait(0.05)
+    end
+    if fired > 0 then
+        lastAbilityFired = ("%s (%d рем.)"):format(unit.model.Name, fired)
+    end
+    return fired
+end
+
+-- ============ END SCREEN LOGIC ============
 local MatchEnded = false
-local lastEndScreen = nil   -- ссылка на текущий обработанный экран
-local matchResultSent = false
+local lastEndScreen = nil
 
 local function forceClick(btn)
     if not btn then return end
@@ -1138,7 +1273,7 @@ local function handleMatchEnd()
             task.wait(1)
         end
         if not endScreen or not endScreen.Visible then MatchEnded = false; return end
-        if endScreen == lastEndScreen then MatchEnded = false; return end -- уже обработан этот экран
+        if endScreen == lastEndScreen then MatchEnded = false; return end
         lastEndScreen = endScreen
         task.wait(1.5)
 
@@ -1178,7 +1313,6 @@ local function handleMatchEnd()
             sendMatchWebhook(Settings.WebhookLoseURL, "💀 Game Over", "**Игрок:** " .. LocalPlayer.Name .. "\n**Режим:** " .. (Settings.IsHellMode and "Hell " or "Normal ") .. (Settings.IsHellMode and Settings.HellStage or Settings.NormalStage), 16711680)
         end
 
-        -- Действия после матча
         if Settings.AutoPlayState and not Settings.AutoLeaveState then
             local replayBtn = endScreen:FindFirstChild("Replay", true)
             if replayBtn then
@@ -1199,7 +1333,6 @@ local function handleMatchEnd()
             end
         end
 
-        -- Ждём, пока экран исчезнет (чтобы не было дублей)
         local t0 = tick()
         while endScreen and endScreen.Parent and endScreen.Visible and tick() - t0 < 8 do
             task.wait(0.25)
@@ -1266,7 +1399,6 @@ LocalPlayer.Idled:Connect(function()
     end
 end)
 
--- Авто-фарм: запуск RunSquad, когда мы в лобби
 task.spawn(function()
     while task.wait(3) do
         if Settings.AutoFarmEnabled and not MatchEnded and isInLobby() then
@@ -1275,7 +1407,6 @@ task.spawn(function()
     end
 end)
 
--- Авто-выход из АФК-зоны
 task.spawn(function()
     while task.wait(1) do
         pcall(function()
@@ -1294,12 +1425,35 @@ task.spawn(function()
     end
 end)
 
--- ============ WEBHOOK: СКВАД РАЗВАЛИЛСЯ (исправлено) ============
+-- ============ AUTO-ABILITY LOOP ============
+local lastAbilityTick = 0
+task.spawn(function()
+    while task.wait(0.2) do
+        pcall(function()
+            if not Settings.AutoAbilityEnabled then return end
+            if MatchEnded then return end
+            if tick() - lastAbilityTick < Settings.AutoAbilityInterval then return end
+            lastAbilityTick = tick()
+            local units = getPlacedUnits()
+            if #units == 0 then return end
+            local total = 0
+            for _, unit in ipairs(units) do
+                if not Settings.AutoAbilityEnabled then break end
+                total = total + fireAbilitiesForUnit(unit)
+            end
+            if abStatusLbl then
+                abStatusLbl.Text = ("Последнее: %s | всего: %d"):format(lastAbilityFired, total)
+            end
+        end)
+    end
+end)
+
+-- ============ WEBHOOK: СКВАД РАЗВАЛИЛСЯ ============
 local lastSplitMissing = nil
 local lastSplitTime = 0
 local missingSince = nil
-local SPLIT_GRACE = 15       -- сколько секунд игрок должен отсутствовать
-local SPLIT_COOLDOWN = 60    -- анти-спам
+local SPLIT_GRACE = 15
+local SPLIT_COOLDOWN = 60
 
 task.spawn(function()
     while task.wait(5) do
@@ -1307,8 +1461,8 @@ task.spawn(function()
             if not Settings.WebhookEnabled or not Settings.WebhookSquadSplit then return end
             if not Settings.AutoFarmEnabled then return end
             if not isInLobby() then missingSince = nil; return end
-            if isLocalHost() then missingSince = nil; return end  -- хост сам не проверяет
-            
+            if isLocalHost() then missingSince = nil; return end
+
             local hostName = trim(Settings.SquadPlayers[1])
             if hostName == "" then missingSince = nil; return end
 
