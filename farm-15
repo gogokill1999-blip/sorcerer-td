@@ -1,4 +1,4 @@
--- Sorcerer TD | Squad Hub v9.8 (Full Fixed)
+-- Sorcerer TD | Squad Hub v9.8 (Full Fixed — Next без Replay)
 local Players = game:GetService("Players")
 local Workspace = game:GetService("Workspace")
 local ReplicatedStorage = game:GetService("ReplicatedStorage")
@@ -1047,12 +1047,17 @@ local function handleMatchEnd()
         if endScreen == lastEndScreen then MatchEnded = false return end
         lastEndScreen = endScreen
         task.wait(1.5)
+
         local isVictory = false
         for _, v in ipairs(endScreen:GetDescendants()) do
-            if v:IsA("TextLabel") and string.find(string.lower(v.Text), "victory") then isVictory = true break end
+            if v:IsA("TextLabel") and string.find(string.lower(v.Text), "victory") then
+                isVictory = true break
+            end
         end
+
         local wasHell = Settings.IsHellMode
         local wasStage = wasHell and Settings.HellStage or Settings.NormalStage
+
         if isVictory then
             if wasHell and wasStage == 15 then
                 sendMatchWebhook(Settings.WebhookHell15URL, "🔥 HELL 15 COMPLETED!", "**Игрок:** " .. LocalPlayer.Name .. "\n**Статус:** ПОБЕДА В ХЕЛЛ 15!", 16711680)
@@ -1069,6 +1074,7 @@ local function handleMatchEnd()
         else
             sendMatchWebhook(Settings.WebhookLoseURL, "💀 Game Over", "**Игрок:** " .. LocalPlayer.Name .. "\n**Режим:** " .. (wasHell and "Hell " or "Normal ") .. wasStage, 16711680)
         end
+
         local action = nil
         if Settings.AutoLeaveState then
             action = "Exit"
@@ -1080,21 +1086,16 @@ local function handleMatchEnd()
         else
             action = Settings.AutoPlayState and "Replay" or "Exit"
         end
+
         if action == "Next" then
+            -- Только Next (PlayNext / кнопка). НИКАКОГО Replay-фолбэка.
             local nextBtn = endScreen:FindFirstChild("Next", true)
-            local advanced = false
+            local fired = false
             if R.PlayNext then
-                pcall(function() R.PlayNext:FireServer() end)
-                task.wait(1.5)
-                if not endScreen.Visible then advanced = true end
+                fired = pcall(function() R.PlayNext:FireServer() end)
             end
-            if not advanced and nextBtn and nextBtn.Visible then
-                forceClick(nextBtn) task.wait(1.5)
-                if not endScreen.Visible then advanced = true end
-            end
-            if not advanced then
-                local rb = endScreen:FindFirstChild("Replay", true)
-                if rb then for i = 1, 3 do forceClick(rb) task.wait(0.5) if not endScreen.Visible then break end end end
+            if not fired and nextBtn and nextBtn.Visible then
+                forceClick(nextBtn)
             end
         elseif action == "Replay" then
             local rb = endScreen:FindFirstChild("Replay", true)
@@ -1103,8 +1104,10 @@ local function handleMatchEnd()
             local eb = endScreen:FindFirstChild("Exit", true)
             if eb then for i = 1, 5 do forceClick(eb) task.wait(0.5) if not endScreen.Visible then break end end end
         end
+
+        -- Ждём авто-телепорт игры (~15с), запас 25с
         local t0 = tick()
-        while endScreen and endScreen.Parent and endScreen.Visible and tick() - t0 < 8 do task.wait(0.25) end
+        while endScreen and endScreen.Parent and endScreen.Visible and tick() - t0 < 25 do task.wait(0.25) end
         task.wait(1)
         if action == "Exit" and Settings.AutoFarmEnabled then isSquadRunning = false end
         lastEndScreen = nil
