@@ -1,4 +1,4 @@
--- Sorcerer TD | Squad Hub v9.8 (Full Fixed — Next без Replay)
+-- Sorcerer TD | Squad Hub v9.8 (Full Fixed — Next без Replay + Fix EndScreen)
 local Players = game:GetService("Players")
 local Workspace = game:GetService("Workspace")
 local ReplicatedStorage = game:GetService("ReplicatedStorage")
@@ -1021,42 +1021,49 @@ local function fireOtherAbilities()
     return fired
 end
 
--- END SCREEN
-local MatchEnded, lastEndScreen = false, nil
+-- END SCREEN (FIXED: no double-handle, no Replay after Next, RU+EN detection)
+local MatchEnded = false
+local endScreenHandled = false
+local END_DEBUG = true
+
 local function forceClick(btn)
     if not btn then return end
     if firesignal then pcall(firesignal, btn.MouseButton1Click); pcall(firesignal, btn.Activated) end
     if getconnections then
-        local conns = getconnections(btn.MouseButton1Click)
-        for _, c in ipairs(conns) do pcall(c.Fire) end
+        local ok, conns = pcall(getconnections, btn.MouseButton1Click)
+        if ok and conns then for _, c in ipairs(conns) do pcall(c.Fire) end end
     end
     pcall(function() btn:Click() end)
 end
-local function handleMatchEnd()
-    if MatchEnded then return end
+
+local function handleMatchEnd(endScreen)
     MatchEnded = true
     task.spawn(function()
-        local endScreen = nil
-        for i = 1, 10 do
-            local gameGui = G:FindFirstChild("GameGui")
-            endScreen = gameGui and gameGui:FindFirstChild("EndScreen")
-            if endScreen and endScreen.Visible then break end
-            task.wait(1)
-        end
-        if not endScreen or not endScreen.Visible then MatchEnded = false return end
-        if endScreen == lastEndScreen then MatchEnded = false return end
-        lastEndScreen = endScreen
         task.wait(1.5)
 
-        local isVictory = false
+        local textAll = ""
         for _, v in ipairs(endScreen:GetDescendants()) do
-            if v:IsA("TextLabel") and string.find(string.lower(v.Text), "victory") then
-                isVictory = true break
+            if (v:IsA("TextLabel") or v:IsA("TextButton")) and v.Visible then
+                textAll = textAll .. " " .. string.lower(v.Text or "")
             end
+        end
+
+        local isVictory = textAll:find("victory", 1, true) ~= nil
+            or textAll:find("победа", 1, true) ~= nil
+            or textAll:find("win", 1, true) ~= nil
+        if textAll:find("defeat", 1, true) or textAll:find("поражение", 1, true)
+            or textAll:find("lose", 1, true) or textAll:find("game over", 1, true)
+            or textAll:find("проигрыш", 1, true) then
+            isVictory = false
         end
 
         local wasHell = Settings.IsHellMode
         local wasStage = wasHell and Settings.HellStage or Settings.NormalStage
+
+        if END_DEBUG then
+            print(("[MatchEnd] victory=%s hell=%s stage=%d | texts=%s"):format(
+                tostring(isVictory), tostring(wasHell), wasStage, textAll:sub(1, 180)))
+        end
 
         if isVictory then
             if wasHell and wasStage == 15 then
@@ -1087,8 +1094,9 @@ local function handleMatchEnd()
             action = Settings.AutoPlayState and "Replay" or "Exit"
         end
 
+        if END_DEBUG then print("[MatchEnd] action =", action) end
+
         if action == "Next" then
-            -- Только Next (PlayNext / кнопка). НИКАКОГО Replay-фолбэка.
             local nextBtn = endScreen:FindFirstChild("Next", true)
             local fired = false
             if R.PlayNext then
@@ -1105,22 +1113,30 @@ local function handleMatchEnd()
             if eb then for i = 1, 5 do forceClick(eb) task.wait(0.5) if not endScreen.Visible then break end end end
         end
 
-        -- Ждём авто-телепорт игры (~15с), запас 25с
         local t0 = tick()
-        while endScreen and endScreen.Parent and endScreen.Visible and tick() - t0 < 25 do task.wait(0.25) end
-        task.wait(1)
+        while endScreen and endScreen.Parent and endScreen.Visible and tick() - t0 < 30 do
+            task.wait(0.25)
+        end
+        task.wait(0.5)
         if action == "Exit" and Settings.AutoFarmEnabled then isSquadRunning = false end
-        lastEndScreen = nil
-        MatchEnded = false
     end)
 end
+
 task.spawn(function()
-    while task.wait(1) do
-        if MatchEnded then continue end
+    while task.wait(0.5) do
         local gameGui = G:FindFirstChild("GameGui")
-        if gameGui then
-            local endScreen = gameGui:FindFirstChild("EndScreen")
-            if endScreen and endScreen.Visible then handleMatchEnd() end
+        local endScreen = gameGui and gameGui:FindFirstChild("EndScreen")
+        local visible = endScreen and endScreen.Visible
+        if visible then
+            if not endScreenHandled then
+                endScreenHandled = true
+                handleMatchEnd(endScreen)
+            end
+        else
+            if endScreenHandled then
+                endScreenHandled = false
+                MatchEnded = false
+            end
         end
     end
 end)
