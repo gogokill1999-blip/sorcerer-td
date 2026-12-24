@@ -1,6 +1,22 @@
 -- ============================================================
--- Sorcerer TD | Squad Hub v4.5 (Auto-Ability Integrated)
+-- Sorcerer TD | Squad Hub + Loadouts v9.5
+-- Smart Exit:
+--   Normal 1-14 → PlayNext
+--   Normal 15   → Exit (в лобби — открывается Hell 1)
+--   Hell 1-14   → PlayNext
+--   Hell 15     → Replay (фарм 15 Hell бесконечно)
+--   Endless     → PlayNext
+--   Lose (любой) → Replay
+--   AutoLeaveState ON → Exit всегда (override)
 -- ============================================================
+local SCRIPT_URL = "https://raw.githubusercontent.com/gogokill1999-blip/sorcerer-td/refs/heads/main/farm-15"
+
+pcall(function()
+    if queue_on_teleport then
+        queue_on_teleport(string.format('loadstring(game:HttpGet("%s"))()', SCRIPT_URL))
+    end
+end)
+
 local Players = game:GetService("Players")
 local Workspace = game:GetService("Workspace")
 local ReplicatedStorage = game:GetService("ReplicatedStorage")
@@ -9,30 +25,12 @@ local HttpService = game:GetService("HttpService")
 local TweenService = game:GetService("TweenService")
 local Lighting = game:GetService("Lighting")
 local VirtualUser = game:GetService("VirtualUser")
+local VirtualInputManager = game:GetService("VirtualInputManager")
 local LocalPlayer = Players.LocalPlayer
 local G = LocalPlayer:WaitForChild("PlayerGui")
 local RS = ReplicatedStorage
 
-local SETTINGS_FILE = "SorcererSquad_Farm_" .. LocalPlayer.UserId .. ".json"
-local SCRIPT_URL = "https://raw.githubusercontent.com/gogokill1999-blip/sorcerer-td/refs/heads/main/farm-15"
-
--- ============ АВТО-ЗАГРУЗКА ============
-local preAutoLoad = true
-pcall(function()
-    if isfile(SETTINGS_FILE) then
-        local data = HttpService:JSONDecode(readfile(SETTINGS_FILE))
-        if data.AutoLoad ~= nil then preAutoLoad = data.AutoLoad end
-    end
-end)
-if preAutoLoad then
-    pcall(function()
-        if queue_on_teleport then
-            queue_on_teleport(string.format('loadstring(game:HttpGet("%s"))()', SCRIPT_URL))
-        end
-    end)
-end
-
--- ============ REMOTE LOOKUP ============
+-- ============ РЕМОУТЫ ============
 local function getRemote(...)
     local cur = RS
     for _, name in ipairs({...}) do
@@ -53,9 +51,12 @@ local R = {
     UnequipTower = getRemote("Remotes", "Towers", "UnequipTower") or findRemote("UnequipTower", "RemoteEvent"),
     GetAllData = findRemote("GetAllData", "RemoteFunction"),
     ChooseStage = getRemote("Remotes", "Teleporters", "ChooseStage"),
-    HostLeave = getRemote("Remotes", "Teleporters", "HostLeave")
+    HostLeave = getRemote("Remotes", "Teleporters", "HostLeave"),
+    PlayNext = getRemote("Events", "PlayNext") or findRemote("PlayNext", "RemoteEvent"),
+    Leave = getRemote("Remotes", "Leave") or findRemote("Leave", "RemoteEvent")
 }
 
+-- ============ КЭШ ============
 local CachedData = nil
 local function refreshData()
     if not R.GetAllData then return false end
@@ -66,38 +67,19 @@ end
 task.spawn(refreshData)
 
 -- ============ НАСТРОЙКИ ============
+local SETTINGS_FILE = "SorcererSquad_" .. LocalPlayer.UserId .. ".json"
 local DefaultSettings = {
     SquadPlayers = {LocalPlayer.Name, "", "", ""},
-    AutoFarmEnabled = false,
-    IsHellMode = false,
-    NormalStage = 1,
-    HellStage = 1,
-    AutoLoadoutSwitch = true,
-    Loadouts = {{}, {}, {}},
-    AutoLeaveState = true,
-    AutoPlayState = true,
+    SquadAutoStart = false,
+    AutoLeaveState = false,
+    AutoPlayState = false,
     AntiAFK = true,
-    AutoExitAFK = true,
     FPSBoost = false,
-    AutoLoad = true,
-    Scale = 1, PosX = 0.5, PosXOffset = -270, PosY = 0.5, PosYOffset = -220,
-
-    -- Auto-Ability
-    AutoAbilityEnabled = true,
-    AutoAbilityMode = "All",
-    AutoAbilityArgMode = "Model",
-    AutoAbilityInterval = 1.0,
-
-    WebhookEnabled = true,
-    WebhookRewards = true,
-    WebhookSquadSplit = true,
-    WebhookWinURL = "https://discord.com/api/webhooks/1580263411504259233/qSQjzzH5BPeFlqGtU41dRlCQGYidsjP1AiRhILK6WD13kudzWKVbnFMvUQiIJq-ceRXP",
-    WebhookLoseURL = "https://discord.com/api/webhooks/1580263335147081859/jlMlbIVXa5LBLU-YxesUGUWBmOhxGbqIz9a6Rm_xFV_dL_T_lW_VmThUt6KbDch2NNF4",
-    WebhookShadowURL = "https://discord.com/api/webhooks/1580263091025879110/rko5F88pmO6jrcmpwzl385o88_4QfiZMvvmmlO4eVYM__I3Li2KFF5Fbp0Qaa6PG2qq4",
-    WebhookSukunaURL = "https://discord.com/api/webhooks/1580263179743666307/dWb3rGySU9T0JRIPFywCeXElsOjeJjwNx5oI6K-OcyGFUYUTD2uUHtDG1c7em7WBYrTR",
-    WebhookScrollURL = "https://discord.com/api/webhooks/1580263260471435335/-gxhssbPY4qbwD2GGZ1LhmY5Zg79YuHdAg0WrVDASFrFpBqZ9qRKscsqlIIuu05ic4AX",
-    WebhookHell15URL = "https://discord.com/api/webhooks/1580605990586552391/n-I7CPB5oohP3ulgmgCa0t4Hx4-hQ1vgSz6WgDAyRK7xB5BkvEG84znKFsubzhs5p6YU",
-    WebhookSquadSplitURL = ""
+    AutoExitAFK = false,
+    WebhookEnabled = false,
+    WebhookURL = "",
+    SmartAutoLeave = true,
+    Loadouts = {{}, {}, {}}
 }
 local Settings = {}
 for k, v in pairs(DefaultSettings) do Settings[k] = v end
@@ -107,44 +89,160 @@ pcall(function()
         for k, v in pairs(data) do Settings[k] = v end
     end
 end)
-local function saveSettings() pcall(function() writefile(SETTINGS_FILE, HttpService:JSONEncode(Settings)) end) end
+local function saveSettings()
+    pcall(function() writefile(SETTINGS_FILE, HttpService:JSONEncode(Settings)) end)
+end
 
--- ============ ХЕЛПЕРЫ (с trim + lower) ============
-local function trim(s)
-    if type(s) ~= "string" then return "" end
-    return (s:gsub("^%s+", ""):gsub("%s+$", ""))
+-- ============ ГЛОБАЛЬНЫЕ ============
+local isSquadRunning = false
+local squadStatusLabel = nil
+local lastStage = 0
+local lastMode = "Normal"
+
+-- ============ WEBHOOK ============
+local webhookDedup = {}
+
+local function sendWebhookRaw(title, desc, color)
+    if not Settings.WebhookEnabled or Settings.WebhookURL == "" then return end
+    task.spawn(function()
+        local timestamp = "2024-01-01T00:00:00Z"
+        pcall(function() timestamp = os.date("!%Y-%m-%dT%H:%M:%SZ") end)
+        local body = HttpService:JSONEncode({
+            username = "Sorcerer TD | Squad",
+            embeds = {{
+                title = title,
+                description = desc,
+                color = color or 3447003,
+                footer = { text = "v9.5 | " .. os.date("%H:%M:%S") },
+                timestamp = timestamp
+            }}
+        })
+        local sent = false
+        if not sent and syn and syn.request then
+            local ok, res = pcall(function()
+                return syn.request({
+                    Url = Settings.WebhookURL, Method = "POST",
+                    Headers = {["Content-Type"] = "application/json"}, Body = body
+                })
+            end)
+            if ok and res and (res.StatusCode == 200 or res.StatusCode == 204) then sent = true end
+        end
+        if not sent and type(request) == "function" then
+            local ok, res = pcall(function()
+                return request({
+                    Url = Settings.WebhookURL, Method = "POST",
+                    Headers = {["Content-Type"] = "application/json"}, Body = body
+                })
+            end)
+            if ok and res and (res.StatusCode == 200 or res.StatusCode == 204) then sent = true end
+        end
+        if not sent then
+            pcall(function()
+                HttpService:PostAsync(Settings.WebhookURL, body, Enum.HttpContentType.ApplicationJson)
+            end)
+        end
+    end)
 end
-local function sameName(a, b)
-    return string.lower(trim(a)) == string.lower(trim(b))
-end
-local function findPlayer(name)
-    local clean = string.lower(trim(name))
-    if clean == "" then return nil end
-    for _, p in ipairs(Players:GetPlayers()) do
-        if string.lower(p.Name) == clean then return p end
+
+local function sendWebhookSafe(key, title, desc, color, dedupSec)
+    dedupSec = dedupSec or 60
+    if key then
+        local now = tick()
+        if webhookDedup[key] and (now - webhookDedup[key]) < dedupSec then return end
+        webhookDedup[key] = now
     end
-    return nil
-end
-local function isLocalHost()
-    return sameName(LocalPlayer.Name, Settings.SquadPlayers[1])
+    sendWebhookRaw(title, desc, color)
 end
 
-local function click(btn)
-    if not btn then return end
-    if firesignal then pcall(firesignal, btn.MouseButton1Click) end
-    pcall(function() btn:Click() end)
+local function isHost()
+    return LocalPlayer.Name == Settings.SquadPlayers[1]
 end
+local function myRole()
+    return isHost() and "Хост" or "Участник"
+end
+local function sendSquadEvent(eventName, desc, color, dedupSec)
+    local key = "squad_" .. eventName .. "_" .. game.JobId .. "_" .. LocalPlayer.Name
+    sendWebhookSafe(key, "🎯 Squad: " .. eventName, desc, color, dedupSec)
+end
+
+-- ============ ХЕЛПЕРЫ ============
+local function robustClick(btn)
+    if not btn then return false end
+    if firesignal then
+        pcall(firesignal, btn.MouseButton1Click)
+        pcall(firesignal, btn.Activated)
+    end
+    if getconnections then
+        local ok, conns = pcall(getconnections, btn.MouseButton1Click)
+        if ok and conns then for _, c in ipairs(conns) do pcall(c.Fire) end end
+    end
+    pcall(function() btn:Click() end)
+    if VirtualInputManager and btn.Visible then
+        local absPos = btn.AbsolutePosition
+        local absSize = btn.AbsoluteSize
+        if absSize.X > 0 and absSize.Y > 0 then
+            local x = absPos.X + absSize.X / 2
+            local y = absPos.Y + absSize.Y / 2
+            VirtualInputManager:SendMouseButtonEvent(x, y, 0, true, game, 1)
+            task.wait(0.05)
+            VirtualInputManager:SendMouseButtonEvent(x, y, 0, false, game, 1)
+        end
+    end
+    return true
+end
+local function click(btn) return robustClick(btn) end
+
 local function tp(pos)
     if LocalPlayer.Character and LocalPlayer.Character:FindFirstChild("HumanoidRootPart") then
         LocalPlayer.Character:PivotTo(CFrame.new(pos + Vector3.new(0, 3, 0)))
+        return true
     end
+    return false
 end
 
 local function isInLobby()
-    return Workspace:FindFirstChild("DisasterEntry") ~= nil
-        or Workspace:FindFirstChild("CullingEntry") ~= nil
-        or Workspace:FindFirstChild("EndlessGauntlet") ~= nil
-        or Workspace:FindFirstChild("PinataTeleporters") ~= nil
+    if Workspace:FindFirstChild("DisasterEntry")
+        or Workspace:FindFirstChild("PinataTeleporters")
+        or Workspace:FindFirstChild("CullingEntry") then return true end
+    for _, obj in ipairs(Workspace:GetChildren()) do
+        if obj.Name:match("^Teleporter") then return true end
+    end
+    return false
+end
+
+local function getTeleMenu()
+    local story = G:FindFirstChild("Story")
+    return story and story:FindFirstChild("TeleMenu")
+end
+
+local function allOnServer(names)
+    for _, name in ipairs(names) do
+        if not Players:FindFirstChild(name) then return false end
+    end
+    return true
+end
+local function countOnServer(names)
+    local c = 0
+    for _, name in ipairs(names) do
+        if Players:FindFirstChild(name) then c = c + 1 end
+    end
+    return c
+end
+
+local function allNearHost(names, radius)
+    if #names == 0 then return false end
+    local host = Players:FindFirstChild(names[1])
+    if not host or not host.Character then return false end
+    local hrp = host.Character:FindFirstChild("HumanoidRootPart")
+    if not hrp then return false end
+    for i = 2, #names do
+        local p = Players:FindFirstChild(names[i])
+        if not p or not p.Character then return false end
+        local phrp = p.Character:FindFirstChild("HumanoidRootPart")
+        if not phrp then return false end
+        if (phrp.Position - hrp.Position).Magnitude > radius then return false end
+    end
+    return true
 end
 
 local El = {
@@ -153,61 +251,20 @@ local El = {
     [3] = {Vector3.new(-371, 17, 2934), Vector3.new(-412, 17, 2971)}
 }
 
--- ============ СИСТЕМА ВЕБХУКОВ ============
-local lastMatchWebhookTime = 0
-local WEBHOOK_COOLDOWN = 20
-
-local function sendWebhook(url, title, desc, color)
-    if not Settings.WebhookEnabled or url == "" then return end
-    local payload = HttpService:JSONEncode({
-        username = "Sorcerer TD Tracker",
-        embeds = {{
-            title = title,
-            description = desc,
-            color = color or 3447003,
-            footer = { text = "Server ID: " .. game.JobId },
-            timestamp = DateTime.now():ToIsoDate()
-        }}
-    })
-    local req = syn and syn.request or request or http_request or http.request
-    if req then
-        task.spawn(function()
-            pcall(function()
-                req({Url = url, Method = "POST", Headers = {["Content-Type"] = "application/json"}, Body = payload})
-            end)
-        end)
-    else
-        task.spawn(function()
-            pcall(function() HttpService:PostAsync(url, payload, Enum.HttpContentType.ApplicationJson) end)
-        end)
+local function findClosestElevator(pos)
+    local closestId, minDist = nil, 9999
+    for i = 1, 3 do
+        local d = (El[i][2] - pos).Magnitude
+        if d < minDist then minDist = d closestId = i end
     end
+    return closestId, minDist
 end
 
-local function sendMatchWebhook(url, title, desc, color)
-    if tick() - lastMatchWebhookTime < WEBHOOK_COOLDOWN then return end
-    lastMatchWebhookTime = tick()
-    sendWebhook(url, title, desc, color)
+local function setSquadStatus(txt)
+    if squadStatusLabel then squadStatusLabel.Text = txt end
 end
 
-local sentData = { Shadow = false, Sukuna = false, Scroll = false }
-
--- ============ AFK-ЗОНА ============
-local function clickExitButton(btn)
-    if not btn then return false end
-    pcall(function() btn:Click() end)
-    if firesignal then
-        pcall(firesignal, btn.MouseButton1Click)
-        pcall(firesignal, btn.Activated)
-    end
-    if getconnections then
-        local ok, conns = pcall(getconnections, btn.MouseButton1Click)
-        if ok and conns then
-            for _, c in ipairs(conns) do pcall(c.Fire) end
-        end
-    end
-    return true
-end
-
+-- ============ АВТО-ВЫХОД ИЗ АФК ============
 local function exitAFKZone()
     local pg = LocalPlayer:FindFirstChild("PlayerGui")
     if not pg then return false end
@@ -217,20 +274,29 @@ local function exitAFKZone()
     local f2 = sg:FindFirstChild("Frame2")
     if f2 and f2.Visible then
         local b = f2:FindFirstChild("Exit")
-        if b then clickExitButton(b); did = true; task.wait(0.35) end
+        if b then click(b) did = true task.wait(0.35) end
     end
     local f1 = sg:FindFirstChild("Frame")
     if f1 and f1.Visible then
         local b = f1:FindFirstChild("Exit")
-        if b then clickExitButton(b); did = true end
+        if b then click(b) did = true end
+    end
+    if not did then
+        for _, obj in ipairs(sg:GetDescendants()) do
+            if obj.Name == "Exit" and obj:IsA("GuiButton") and obj.Visible then
+                click(obj) did = true break
+            end
+        end
     end
     return did
 end
+_G.exitAFKZone = exitAFKZone
 
 -- ============ НАБОРЫ ============
 local loadoutStatusLabel = nil
+
 local function SaveLoadout(index)
-    if loadoutStatusLabel then loadoutStatusLabel.Text = "Сохранение..." end
+    if loadoutStatusLabel then loadoutStatusLabel.Text = "Получаю данные..." end
     refreshData()
     if not CachedData or not CachedData.Towers then return end
     local equippedSlots = {}
@@ -243,16 +309,16 @@ local function SaveLoadout(index)
         end
     end
     if count == 0 then
-        if loadoutStatusLabel then loadoutStatusLabel.Text = "Ошибка: нет юнитов!" end
+        if loadoutStatusLabel then loadoutStatusLabel.Text = "Ошибка: На тебе нет юнитов!" end
         return
     end
     Settings.Loadouts[index] = equippedSlots
     saveSettings()
-    if loadoutStatusLabel then loadoutStatusLabel.Text = "Набор " .. index .. " сохранен!" end
+    if loadoutStatusLabel then loadoutStatusLabel.Text = "Набор " .. index .. " сохранен (" .. count .. " юнитов)!" end
 end
 
-local function LoadLoadout(index, isAsync)
-    if loadoutStatusLabel then loadoutStatusLabel.Text = "Загрузка..." end
+local function LoadLoadout(index)
+    if loadoutStatusLabel then loadoutStatusLabel.Text = "Обновляю данные..." end
     refreshData()
     if not CachedData or not CachedData.Towers then return end
     local savedSlots = Settings.Loadouts[index]
@@ -260,7 +326,8 @@ local function LoadLoadout(index, isAsync)
         if loadoutStatusLabel then loadoutStatusLabel.Text = "Набор " .. index .. " пуст!" end
         return
     end
-    local function doLoad()
+    if loadoutStatusLabel then loadoutStatusLabel.Text = "Снимаю всех..." end
+    task.spawn(function()
         local unequipped = 0
         for uuid, t in pairs(CachedData.Towers) do
             if t.Equipped and R.UnequipTower then
@@ -270,6 +337,7 @@ local function LoadLoadout(index, isAsync)
             end
         end
         if unequipped > 0 then task.wait(0.5) end
+        if loadoutStatusLabel then loadoutStatusLabel.Text = "Надеваю по слотам..." end
         for slot = 1, 6 do
             local uuid = savedSlots[tostring(slot)]
             if uuid and CachedData.Towers[uuid] and R.EquipTower then
@@ -279,284 +347,331 @@ local function LoadLoadout(index, isAsync)
         end
         task.wait(0.5)
         refreshData()
-        if loadoutStatusLabel then loadoutStatusLabel.Text = "Набор " .. index .. " надет!" end
-        task.delay(3, function() if loadoutStatusLabel then loadoutStatusLabel.Text = "Ожидание..." end end)
-    end
-    if isAsync ~= false then task.spawn(doLoad) else doLoad() end
+        if loadoutStatusLabel then loadoutStatusLabel.Text = "Набор " .. index .. " успешно надет!" end
+        task.delay(3, function()
+            if loadoutStatusLabel then loadoutStatusLabel.Text = "Ожидание..." end
+        end)
+    end)
 end
 
--- ============ ЯДРО СКВАДА ============
-local isSquadRunning = false
-local squadStatusLabel = nil
+-- ============ ХОСТ ============
+local function HostLoop(hostName, allNames)
+    local waitStart = nil
+    local waitNotified5 = false
 
-local hostLobbyTimeout = 13
-local memberLobbyTimeout = 10
-
-local function getSquadList()
-    local list = {}
-    for i = 1, 4 do
-        local n = trim(Settings.SquadPlayers[i])
-        if n ~= "" then table.insert(list, n) end
-    end
-    return list
-end
-
-local function checkAllOnServer(allNames)
-    for _, name in ipairs(allNames) do
-        local p = findPlayer(name)
-        if not p or not p.Character or not p.Character:FindFirstChild("HumanoidRootPart") then
-            return false, name
+    while isSquadRunning do
+        if not allOnServer(allNames) then
+            local now = tick()
+            if not waitStart then waitStart = now end
+            local waited = now - waitStart
+            setSquadStatus(("Жду всех (%d/%d)... %ds"):format(countOnServer(allNames), #allNames, math.floor(waited)))
+            if waited > 300 and not waitNotified5 then
+                waitNotified5 = true
+                sendSquadEvent("timeout_5min",
+                    "**Игрок:** " .. LocalPlayer.Name .. "\n**Роль:** Хост\n**Кто-то не заходит 5 мин**\n**На сервере:** " .. countOnServer(allNames) .. "/" .. #allNames,
+                    16776960)
+            end
+            task.wait(2) continue
+        else
+            waitStart = nil
+            waitNotified5 = false
         end
-    end
-    return true, nil
-end
 
-local function findClosestElevator(pos)
-    local closestId, minD = nil, 9999
-    for i = 1, 3 do
-        local d = (El[i][2] - pos).Magnitude
-        if d < minD then minD = d; closestId = i end
-    end
-    return closestId, minD
-end
+        if not isInLobby() then
+            setSquadStatus("В матче, жду лобби...")
+            task.wait(5) continue
+        end
 
-local function RunSquad()
-    if isSquadRunning then return end
-    isSquadRunning = true
+        setSquadStatus("Все на месте! Таймер 13 сек...")
+        sendSquadEvent("timer_start",
+            "**Игрок:** " .. LocalPlayer.Name .. "\n**Роль:** Хост\n**Таймер 13 сек**\n**Участники:** " .. table.concat(allNames, ", "),
+            3447003)
+        task.wait(13)
+        if not isSquadRunning then return end
 
-    if Settings.AutoLoadoutSwitch then
-        local loadoutNum = Settings.IsHellMode and 2 or 1
-        if squadStatusLabel then squadStatusLabel.Text = "Надеваю набор "..loadoutNum.."..." end
-        LoadLoadout(loadoutNum, false)
-        task.wait(2)
-    end
+        if not allOnServer(allNames) then
+            setSquadStatus("Кто-то вышел — отмена!")
+            sendSquadEvent("someone_left",
+                "**Игрок:** " .. LocalPlayer.Name .. "\n**Роль:** Хост\n**Кто-то вышел во время таймера**\n**На сервере:** " .. countOnServer(allNames) .. "/" .. #allNames,
+                16711680)
+            task.wait(2) continue
+        end
 
-    local hostName = trim(Settings.SquadPlayers[1])
-    local allNames = getSquadList()
-    local iAmHost = sameName(LocalPlayer.Name, hostName)
+        setSquadStatus("Создаю лобби...")
+        local created, TM = false, nil
+        if not R.ChooseStage then
+            setSquadStatus("Нет ремоута ChooseStage")
+            task.wait(3) continue
+        end
 
-    if iAmHost then
-        -- ================== ХОСТ ==================
-        if squadStatusLabel then squadStatusLabel.Text = "Жду загрузки всех игроков..." end
-        while isSquadRunning do
-            if not Settings.AutoFarmEnabled then isSquadRunning = false break end
-            local ok, missing = checkAllOnServer(allNames)
-            if ok then
-                if squadStatusLabel then squadStatusLabel.Text = "Все на сервере. Жду 10 сек..." end
-                task.wait(10)
-                if not isSquadRunning or not Settings.AutoFarmEnabled then break end
-                local ok2, missing2 = checkAllOnServer(allNames)
-                if not ok2 then
-                    if squadStatusLabel then squadStatusLabel.Text = "Отвалился: "..tostring(missing2)..". Жду..." end
-                    task.wait(2)
-                    continue
-                end
+        for _, mode in ipairs({"Hellmode", "Normal"}) do
+            if created or not isSquadRunning then break end
+            for stg = 15, 1, -1 do
+                if not isSquadRunning then break end
+                if not LocalPlayer.Character then break end
 
-                local stg = Settings.IsHellMode and Settings.HellStage or Settings.NormalStage
-                local isHell = Settings.IsHellMode
-                if squadStatusLabel then squadStatusLabel.Text = "Создаю "..(isHell and "HELL " or "NORMAL ")..stg.."..." end
-
-                local created, TM = false, nil
                 local id = (stg >= 11) and 3 or ((stg >= 6) and 2 or 1)
+                tp(El[id][1]) task.wait(0.2)
+                tp(El[id][2]) task.wait(0.4)
 
-                tp(El[id][1]) task.wait(0.2) tp(El[id][2]) task.wait(0.4)
+                local hrp = LocalPlayer.Character and LocalPlayer.Character:FindFirstChild("HumanoidRootPart")
+                if not hrp then break end
 
-                local hrp = LocalPlayer.Character and LocalPlayer.Character.HumanoidRootPart
                 local closest, dist = nil, 50
-                if hrp then
-                    for _, v in ipairs(Workspace:GetDescendants()) do
-                        if v.Name:match("Teleporter") and v:FindFirstChildWhichIsA("BasePart") then
-                            local d = (v:FindFirstChildWhichIsA("BasePart").Position - hrp.Position).Magnitude
-                            if d < dist then dist = d; closest = v end
-                        end
+                for _, v in ipairs(Workspace:GetDescendants()) do
+                    if v.Name:match("Teleporter") and v:FindFirstChildWhichIsA("BasePart") then
+                        local d = (v:FindFirstChildWhichIsA("BasePart").Position - hrp.Position).Magnitude
+                        if d < dist then dist = d closest = v end
                     end
                 end
 
-                if closest and R.ChooseStage then
-                    tp(closest:FindFirstChildWhichIsA("BasePart").Position)
-                    task.wait(0.3)
-                    R.ChooseStage:FireServer(closest, stg, isHell and "Hellmode" or "Normal", false)
+                if closest then
+                    R.ChooseStage:FireServer(closest, stg, mode, false)
                     local t0 = tick()
                     local isMine = false
                     while tick() - t0 < 1.5 do
                         task.wait(0.1)
-                        TM = G:FindFirstChild("Story") and G.Story:FindFirstChild("TeleMenu")
+                        TM = getTeleMenu()
                         if TM and TM.Visible then
                             local startBtn = TM:FindFirstChild("Start")
                             if startBtn and startBtn.Visible then isMine = true break end
                         end
                     end
-                    if not isMine and TM and TM.Visible then
-                        R.ChooseStage:FireServer(closest, stg, "Normal", false)
-                        task.wait(0.5)
-                    end
-                    local currentTM = G:FindFirstChild("Story") and G.Story:FindFirstChild("TeleMenu")
-                    if currentTM and currentTM.Visible and currentTM:FindFirstChild("Start") then
+                    if isMine then
                         created = true
+                        lastStage = stg
+                        lastMode = mode
+                        break
+                    end
+                    if TM and TM.Visible then
+                        local leaveBtn = TM:FindFirstChild("Leave")
+                        if leaveBtn then click(leaveBtn) end
+                        if R.HostLeave and closest then pcall(function() R.HostLeave:FireServer(closest) end) end
+                        task.wait(1.5)
                     end
                 end
-
-                if created and TM then
-                    if squadStatusLabel then squadStatusLabel.Text = "Лобби создано! Жду ("..hostLobbyTimeout.."с)..." end
-                    local lobbyStartTime = tick()
-                    local lastStatusUpdate = 0
-                    while isSquadRunning do
-                        task.wait(0.5)
-                        local currentTM = G:FindFirstChild("Story") and G.Story:FindFirstChild("TeleMenu")
-                        if not currentTM or not currentTM.Visible then break end
-
-                        local currentStart = currentTM:FindFirstChild("Start")
-                        if not currentStart or not currentStart.Visible then
-                            if currentTM:FindFirstChild("Leave") then click(currentTM:FindFirstChild("Leave")) end
-                            task.wait(2); break
-                        end
-
-                        local hostHrp = LocalPlayer.Character and LocalPlayer.Character:FindFirstChild("HumanoidRootPart")
-                        local arrived, total = 0, 0
-                        if hostHrp then
-                            for _, name in ipairs(allNames) do
-                                if not sameName(name, LocalPlayer.Name) then
-                                    total = total + 1
-                                    local p = findPlayer(name)
-                                    if p and p.Character and p.Character:FindFirstChild("HumanoidRootPart") then
-                                        if (p.Character.HumanoidRootPart.Position - hostHrp.Position).Magnitude <= 15 then
-                                            arrived = arrived + 1
-                                        end
-                                    end
-                                end
-                            end
-                        end
-
-                        if tick() - lastStatusUpdate > 1 and squadStatusLabel then
-                            local remain = math.max(0, hostLobbyTimeout - (tick() - lobbyStartTime))
-                            squadStatusLabel.Text = ("Лобби: %d/%d | ост. %dс"):format(arrived, total, math.floor(remain))
-                            lastStatusUpdate = tick()
-                        end
-
-                        if arrived == total and total > 0 and hostHrp then
-                            if squadStatusLabel then squadStatusLabel.Text = "Все на месте! Старт!" end
-                            click(currentStart)
-                            break
-                        end
-
-                        if tick() - lobbyStartTime > hostLobbyTimeout then
-                            if squadStatusLabel then squadStatusLabel.Text = ("Зашло %d/%d. Выхожу..."):format(arrived, total) end
-                            if currentTM:FindFirstChild("Leave") then click(currentTM:FindFirstChild("Leave")) end
-                            task.wait(2); break
-                        end
-                    end
-                else
-                    if squadStatusLabel then squadStatusLabel.Text = "Не удалось создать лобби." end
-                end
-                break
-            else
-                if squadStatusLabel then squadStatusLabel.Text = "Жду: "..tostring(missing) end
             end
-            task.wait(2)
         end
-    else
-        -- ================== УЧАСТНИК ==================
-        if squadStatusLabel then squadStatusLabel.Text = "Жду Хоста..." end
-        local lastHostElevator = nil
-        local lastAttempt = 0
-        local lobbyEnteredTime = nil
 
-        while isSquadRunning do
-            task.wait(0.25)
-            if not Settings.AutoFarmEnabled then isSquadRunning = false break end
-            local host = findPlayer(hostName)
-            if not (host and host.Character and host.Character:FindFirstChild("HumanoidRootPart")) then
-                task.wait(1); continue
+        if not (created and TM) then
+            setSquadStatus("Не удалось создать лобби")
+            sendSquadEvent("lobby_fail", "**Игрок:** " .. LocalPlayer.Name .. "\n**Роль:** Хост\n**Не удалось создать лобби**", 16711680)
+            task.wait(3) continue
+        end
+
+        setSquadStatus("Лобби создано! Жду вас (13 сек)...")
+        sendSquadEvent("lobby_created",
+            "**Игрок:** " .. LocalPlayer.Name .. "\n**Роль:** Хост\n**Лобби создано** (" .. lastStage .. " " .. lastMode .. ")\n**Жду 13 сек**",
+            65280)
+        local lobbyStart = tick()
+        local started = false
+
+        while isSquadRunning and tick() - lobbyStart < 13 do
+            task.wait(0.5)
+            local tm = getTeleMenu()
+            if not tm or not tm.Visible then break end
+            local startBtn = tm:FindFirstChild("Start")
+            local leaveBtn = tm:FindFirstChild("Leave")
+            if not startBtn or not startBtn.Visible then
+                if leaveBtn then click(leaveBtn) end
+                break
             end
-
-            local currentPos = host.Character.HumanoidRootPart.Position
-            local closestElId, minDist = findClosestElevator(currentPos)
-
-            local TM = G:FindFirstChild("Story") and G.Story:FindFirstChild("TeleMenu")
-            local inHostLobby = TM and TM.Visible and not TM:FindFirstChild("Start")
-            if inHostLobby then
-                if not lobbyEnteredTime then lobbyEnteredTime = tick() end
-                local elapsed = tick() - lobbyEnteredTime
-                if elapsed > memberLobbyTimeout and closestElId and minDist <= 25 then
-                    if squadStatusLabel then squadStatusLabel.Text = "В лобби "..math.floor(elapsed).."с. Перезахожу..." end
-                    if TM:FindFirstChild("Leave") then click(TM:FindFirstChild("Leave")) end
-                    task.wait(1.5)
-                    tp(El[closestElId][2])
-                    task.wait(0.3)
-                    lobbyEnteredTime = nil
-                    lastAttempt = tick()
-                elseif squadStatusLabel then
-                    local remain = math.max(0, memberLobbyTimeout - elapsed)
-                    squadStatusLabel.Text = ("В лобби Хоста... (%dс)"):format(math.floor(remain))
-                end
-                task.wait(0.5); continue
-            else
-                lobbyEnteredTime = nil
+            if allNearHost(allNames, 10) then
+                setSquadStatus("Старт!")
+                click(startBtn)
+                started = true break
             end
+        end
 
-            if closestElId and minDist <= 25 then
-                if lastHostElevator ~= closestElId then
-                    lastHostElevator = closestElId
-                    if squadStatusLabel then squadStatusLabel.Text = "Хост у лифта "..closestElId.."! Жду 1 сек..." end
-                    task.wait(1)
+        if started then
+            sendSquadEvent("match_started",
+                "**Игрок:** " .. LocalPlayer.Name .. "\n**Роль:** Хост\n**Матч стартовал** (" .. lastStage .. " " .. lastMode .. ")",
+                65280)
+            isSquadRunning = false
+            task.spawn(function()
+                task.wait(5)
+                while true do
+                    task.wait(3)
+                    if isInLobby() then
+                        task.wait(5)
+                        if Settings.SquadAutoStart then
+                            sendSquadEvent("restart_after_match",
+                                "**Игрок:** " .. LocalPlayer.Name .. "\n**Роль:** Хост\n**Рестарт сквада после матча**",
+                                3447003)
+                            task.spawn(RunSquad)
+                        end
+                        return
+                    end
                 end
+            end)
+            return
+        end
 
-                if tick() - lastAttempt > 4 then
-                    lastAttempt = tick()
-                    if squadStatusLabel then squadStatusLabel.Text = "Пытаюсь зайти..." end
-                    tp(El[closestElId][2])
-                    task.wait(0.3)
+        local tm = getTeleMenu()
+        if tm and tm.Visible then
+            local leaveBtn = tm:FindFirstChild("Leave")
+            if leaveBtn then click(leaveBtn) end
+        end
+        setSquadStatus("Не все пришли. Выхожу и повторяю...")
+        sendSquadEvent("lobby_failed_not_all",
+            "**Игрок:** " .. LocalPlayer.Name .. "\n**Роль:** Хост\n**Не все пришли в лобби за 13 сек — выход**",
+            16776960)
+        task.wait(2)
+    end
+end
 
-                    local myHrp = LocalPlayer.Character and LocalPlayer.Character:FindFirstChild("HumanoidRootPart")
-                    local closestTP, distToTP = nil, 50
-                    if myHrp then
+-- ============ УЧАСТНИК ============
+local function MemberLoop(hostName, allNames)
+    local lastHostPos = Vector3.new(0, 0, 0)
+    local stationaryTime = 0
+    local lastAttempt = 0
+    local inLobbySince = nil
+    local hostWasOnServer = true
+
+    while isSquadRunning do
+        local host = Players:FindFirstChild(hostName)
+        if not host then
+            if hostWasOnServer then
+                hostWasOnServer = false
+                sendWebhookSafe("host_left_" .. game.JobId .. "_" .. LocalPlayer.Name,
+                    "⚠️ Хост отвалился",
+                    "**Игрок:** " .. LocalPlayer.Name .. "\n**Хост:** " .. hostName .. " не на сервере\n**Жду возврата...**",
+                    16776960)
+            end
+            setSquadStatus("Жду хоста...")
+            task.wait(2) continue
+        else
+            hostWasOnServer = true
+        end
+
+        if not isInLobby() then
+            setSquadStatus("В матче, жду лобби...")
+            task.wait(5) continue
+        end
+
+        local tmNow = getTeleMenu()
+        if tmNow and tmNow.Visible then
+            if not inLobbySince then inLobbySince = tick() end
+            if tick() - inLobbySince > 20 then
+                if host.Character then
+                    local hrp = host.Character:FindFirstChild("HumanoidRootPart")
+                    if hrp then
+                        local closestId, minDist = findClosestElevator(hrp.Position)
+                        if closestId and minDist <= 30 then
+                            setSquadStatus("20 сек в лобби — телепорт к лифту хоста")
+                            tp(El[closestId][2])
+                            task.wait(1)
+                        end
+                    end
+                end
+                inLobbySince = tick()
+            end
+        else
+            inLobbySince = nil
+        end
+
+        task.wait(0.25)
+        if not host.Character then continue end
+        local hrp = host.Character:FindFirstChild("HumanoidRootPart")
+        if not hrp then continue end
+        local hostPos = hrp.Position
+
+        if (hostPos - lastHostPos).Magnitude < 2 then
+            stationaryTime = stationaryTime + 0.25
+        else
+            stationaryTime = 0
+            lastHostPos = hostPos
+        end
+
+        if stationaryTime >= 5 and tick() - lastAttempt > 8 then
+            local closestId, minDist = findClosestElevator(hostPos)
+            if closestId and minDist <= 30 then
+                setSquadStatus("Хост у лифта " .. closestId .. "! Лечу...")
+                if LocalPlayer.Character then
+                    tp(El[closestId][1]) task.wait(0.2)
+                    tp(El[closestId][2]) task.wait(0.5)
+
+                    local myHrp = LocalPlayer.Character:FindFirstChild("HumanoidRootPart")
+                    if myHrp and R.ChooseStage then
+                        local closestTP, distToTP = nil, 50
                         for _, v in ipairs(Workspace:GetDescendants()) do
                             if v.Name:match("Teleporter") and v:FindFirstChildWhichIsA("BasePart") then
                                 local d = (v:FindFirstChildWhichIsA("BasePart").Position - myHrp.Position).Magnitude
-                                if d < distToTP then distToTP = d; closestTP = v end
+                                if d < distToTP then distToTP = d closestTP = v end
                             end
                         end
-                    end
 
-                    if closestTP and R.ChooseStage then
-                        local targetStg = Settings.IsHellMode and Settings.HellStage or Settings.NormalStage
-                        local targetMode = Settings.IsHellMode and "Hellmode" or "Normal"
-
-                        R.ChooseStage:FireServer(closestTP, targetStg, targetMode, false)
-                        task.wait(0.5)
-                        local TM2 = G:FindFirstChild("Story") and G.Story:FindFirstChild("TeleMenu")
-                        if not (TM2 and TM2.Visible) and targetMode == "Hellmode" then
-                            R.ChooseStage:FireServer(closestTP, targetStg, "Normal", false)
-                            task.wait(0.5)
-                        end
-
-                        task.wait(1)
-                        local currentTM = G:FindFirstChild("Story") and G.Story:FindFirstChild("TeleMenu")
-                        if currentTM and currentTM.Visible then
-                            local startBtn = currentTM:FindFirstChild("Start")
-                            if startBtn and startBtn.Visible then
-                                if squadStatusLabel then squadStatusLabel.Text = "Ошибка: я создал лобби. Выхожу..." end
-                                if currentTM:FindFirstChild("Leave") then click(currentTM:FindFirstChild("Leave")) end
-                                if R.HostLeave then pcall(function() R.HostLeave:FireServer(closestTP) end) end
-                                task.wait(2)
+                        if closestTP then
+                            local startStg = (closestId - 1) * 5 + 1
+                            local endStg = closestId * 5
+                            local success = false
+                            for stg = endStg, startStg, -1 do
+                                if not isSquadRunning then break end
+                                local triedMode = "Hellmode"
+                                R.ChooseStage:FireServer(closestTP, stg, triedMode, false)
+                                task.wait(0.2)
+                                local t = getTeleMenu()
+                                if not (t and t.Visible) then
+                                    triedMode = "Normal"
+                                    R.ChooseStage:FireServer(closestTP, stg, triedMode, false)
+                                    task.wait(0.2)
+                                    t = getTeleMenu()
+                                end
+                                if t and t.Visible then
+                                    success = true
+                                    lastStage = stg
+                                    lastMode = triedMode
+                                    break
+                                end
+                            end
+                            if success then
+                                setSquadStatus("Успешно зашел!")
+                                inLobbySince = tick()
                             else
-                                if squadStatusLabel then squadStatusLabel.Text = "Успешно зашел!" end
-                                lobbyEnteredTime = tick()
-                                task.wait(1)
+                                setSquadStatus("Мест нет. Жду...")
                             end
                         end
                     end
                 end
-            else
-                lastHostElevator = nil
+                lastAttempt = tick()
+                stationaryTime = 0
             end
         end
+    end
+end
+
+-- ============ ЗАПУСК СКВАДА ============
+local function RunSquad()
+    if isSquadRunning then return end
+    isSquadRunning = true
+
+    local hostName = Settings.SquadPlayers[1]
+    local allNames = {}
+    for i = 1, 4 do
+        local name = Settings.SquadPlayers[i]
+        if name and name ~= "" then table.insert(allNames, name) end
+    end
+
+    if #allNames == 0 then
+        isSquadRunning = false
+        return
+    end
+
+    sendSquadEvent("squad_launched",
+        "**Игрок:** " .. LocalPlayer.Name .. "\n**Роль:** " .. myRole() .. "\n**Состав:** " .. table.concat(allNames, ", "),
+        3447003)
+
+    if LocalPlayer.Name == hostName then
+        HostLoop(hostName, allNames)
+    else
+        MemberLoop(hostName, allNames)
     end
 end
 
 -- ============ FPS BOOST ============
 local originalSettings = {}
 local fpsConnection = nil
+
 local function stripObject(v)
     if v:IsA("BasePart") then
         v.CastShadow = false
@@ -565,12 +680,17 @@ local function stripObject(v)
         v.Enabled = false
     elseif v:IsA("Beam") or v:IsA("Trail") then pcall(function() v:Destroy() end)
     elseif v:IsA("Decal") or v:IsA("Texture") then v.Transparency = 1
-    elseif v:IsA("Accessory") or v:IsA("Hat") then pcall(function() v:Destroy() end) end
+    elseif v:IsA("Accessory") or v:IsA("Hat") then pcall(function() v:Destroy() end)
+    end
 end
+
 local function EnableFPSBoost()
     originalSettings.Lighting = {}
     for _, v in ipairs(Lighting:GetChildren()) do
-        if v:IsA("Sky") or v:IsA("Atmosphere") or v:IsA("PostEffect") then table.insert(originalSettings.Lighting, v); v.Parent = nil end
+        if v:IsA("Sky") or v:IsA("Atmosphere") or v:IsA("PostEffect") then
+            table.insert(originalSettings.Lighting, v)
+            v.Parent = nil
+        end
     end
     originalSettings.GlobalShadows = Lighting.GlobalShadows
     Lighting.GlobalShadows = false
@@ -579,816 +699,302 @@ local function EnableFPSBoost()
         originalSettings.WaterWaveSize = terrain.WaterWaveSize
         originalSettings.WaterWaveSpeed = terrain.WaterWaveSpeed
         originalSettings.WaterTransparency = terrain.WaterTransparency
-        terrain.WaterWaveSize = 0; terrain.WaterWaveSpeed = 0; terrain.WaterTransparency = 1
+        terrain.WaterWaveSize = 0 terrain.WaterWaveSpeed = 0 terrain.WaterTransparency = 1
     end
     task.spawn(function()
         for _, v in ipairs(Workspace:GetDescendants()) do stripObject(v) end
         for _, p in ipairs(Players:GetPlayers()) do
-            if p.Character then for _, v in ipairs(p.Character:GetDescendants()) do stripObject(v) end end
+            if p.Character then
+                for _, v in ipairs(p.Character:GetDescendants()) do stripObject(v) end
+            end
         end
     end)
     if fpsConnection then fpsConnection:Disconnect() end
-    fpsConnection = Workspace.DescendantAdded:Connect(function(v) if Settings.FPSBoost then task.defer(function() pcall(stripObject, v) end) end end)
+    fpsConnection = Workspace.DescendantAdded:Connect(function(v)
+        if Settings.FPSBoost then task.defer(function() pcall(stripObject, v) end) end
+    end)
 end
+
 local function DisableFPSBoost()
-    if fpsConnection then fpsConnection:Disconnect(); fpsConnection = nil end
-    if originalSettings.Lighting then for _, v in ipairs(originalSettings.Lighting) do if v then v.Parent = Lighting end end; originalSettings.Lighting = nil end
+    if fpsConnection then fpsConnection:Disconnect() fpsConnection = nil end
+    if originalSettings.Lighting then
+        for _, v in ipairs(originalSettings.Lighting) do if v then v.Parent = Lighting end end
+        originalSettings.Lighting = nil
+    end
     if originalSettings.GlobalShadows ~= nil then Lighting.GlobalShadows = originalSettings.GlobalShadows end
     if originalSettings.WaterWaveSize then
         local terrain = Workspace:FindFirstChildOfClass("Terrain")
-        if terrain then terrain.WaterWaveSize = originalSettings.WaterWaveSize; terrain.WaterWaveSpeed = originalSettings.WaterWaveSpeed; terrain.WaterTransparency = originalSettings.WaterTransparency end
+        if terrain then
+            terrain.WaterWaveSize = originalSettings.WaterWaveSize
+            terrain.WaterWaveSpeed = originalSettings.WaterWaveSpeed
+            terrain.WaterTransparency = originalSettings.WaterTransparency
+        end
     end
 end
 
--- ============ UI CORE ============
+-- ============ UI ============
 local ScreenGui = Instance.new("ScreenGui")
 ScreenGui.Name = "SorcererSquad_Hub"
 ScreenGui.ResetOnSpawn = false
-ScreenGui.IgnoreGuiInset = true
-ScreenGui.DisplayOrder = 999
 ScreenGui.Parent = G
 
 local MainFrame = Instance.new("Frame")
-MainFrame.Size = UDim2.new(0, 540, 0, 440)
-MainFrame.Position = UDim2.new(Settings.PosX, Settings.PosXOffset, Settings.PosY, Settings.PosYOffset)
+MainFrame.Size = UDim2.new(0, 460, 0, 360)
+MainFrame.Position = UDim2.new(0.5, -230, 0.5, -180)
 MainFrame.BackgroundColor3 = Color3.fromRGB(15, 15, 22)
 MainFrame.Active = true
 MainFrame.Parent = ScreenGui
-Instance.new("UICorner", MainFrame).CornerRadius = UDim.new(0, 10)
+Instance.new("UICorner", MainFrame).CornerRadius = UDim.new(0, 12)
 Instance.new("UIStroke", MainFrame).Color = Color3.fromRGB(120, 80, 255)
 MainFrame.ClipsDescendants = true
 
 local UIScale = Instance.new("UIScale")
 UIScale.Parent = MainFrame
-
-local function getResponsiveScale()
-    local cam = workspace.CurrentCamera
-    if not cam then return Settings.Scale or 1 end
-    local vp = cam.ViewportSize
-    if vp.X < 100 or vp.Y < 100 then return Settings.Scale or 1 end
-    local fitW = (vp.X - 40) / 540
-    local fitH = (vp.Y - 40) / 440
-    return math.clamp(math.min(Settings.Scale or 1, fitW, fitH), 0.35, 1.5)
-end
-
-local function clampMainFrame()
+local function updateResponsive()
     local cam = workspace.CurrentCamera
     if not cam then return end
     local vp = cam.ViewportSize
-    local abs = MainFrame.AbsolutePosition
-    local sz = MainFrame.AbsoluteSize
-    local nx, ny = abs.X, abs.Y
-    if nx < 0 then nx = 0 elseif nx + sz.X > vp.X then nx = vp.X - sz.X end
-    if ny < 0 then ny = 0 elseif ny + sz.Y > vp.Y then ny = vp.Y - sz.Y end
-    if nx ~= abs.X or ny ~= abs.Y then
-        local pos = MainFrame.Position
-        MainFrame.Position = UDim2.new(pos.X.Scale, pos.X.Offset + (nx - abs.X), pos.Y.Scale, pos.Y.Offset + (ny - abs.Y))
-        Settings.PosX = MainFrame.Position.X.Scale
-        Settings.PosXOffset = MainFrame.Position.X.Offset
-        Settings.PosY = MainFrame.Position.Y.Scale
-        Settings.PosYOffset = MainFrame.Position.Y.Offset
-        saveSettings()
-    end
-end
-
-local function updateResponsive()
-    if not UIScale then return end
-    UIScale.Scale = getResponsiveScale()
-    task.defer(clampMainFrame)
+    UIScale.Scale = math.max(0.4, math.min(1, (vp.X - 20) / 460, (vp.Y - 20) / 360))
 end
 task.defer(updateResponsive)
 task.spawn(function()
-    local cam = workspace.CurrentCamera
-    if cam then cam:GetPropertyChangedSignal("ViewportSize"):Connect(updateResponsive) end
+    while true do
+        local cam = workspace.CurrentCamera
+        if cam then
+            cam:GetPropertyChangedSignal("ViewportSize"):Connect(updateResponsive)
+            break
+        end
+        task.wait(0.5)
+    end
 end)
 
 local TopBar = Instance.new("Frame", MainFrame)
-TopBar.Size = UDim2.new(1, 0, 0, 45)
+TopBar.Size = UDim2.new(1, 0, 0, 35)
 TopBar.BackgroundColor3 = Color3.fromRGB(25, 25, 35)
-TopBar.BorderSizePixel = 0
-Instance.new("UICorner", TopBar).CornerRadius = UDim.new(0, 10)
+TopBar.Parent = MainFrame
+Instance.new("UICorner", TopBar).CornerRadius = UDim.new(0, 12)
 
 local Title = Instance.new("TextLabel", TopBar)
-Title.Size = UDim2.new(1, -100, 1, 0)
-Title.Position = UDim2.new(0, 20, 0, 0)
+Title.Size = UDim2.new(1, -80, 1, 0)
+Title.Position = UDim2.new(0, 15, 0, 0)
 Title.BackgroundTransparency = 1
-Title.Text = "Squad Farm | v4.5"
+Title.Text = "Squad Hub v9.5"
 Title.TextColor3 = Color3.fromRGB(200, 180, 255)
 Title.Font = Enum.Font.GothamBold
-Title.TextSize = 16
+Title.TextSize = 13
 Title.TextXAlignment = Enum.TextXAlignment.Left
 
 local MinBtn = Instance.new("TextButton", TopBar)
-MinBtn.Size = UDim2.new(0, 30, 0, 30)
-MinBtn.Position = UDim2.new(1, -75, 0, 7)
+MinBtn.Size = UDim2.new(0, 25, 0, 25)
+MinBtn.Position = UDim2.new(1, -60, 0, 5)
 MinBtn.BackgroundColor3 = Color3.fromRGB(50, 50, 70)
 MinBtn.Text = "—"
 MinBtn.TextColor3 = Color3.fromRGB(200, 200, 200)
 MinBtn.Font = Enum.Font.GothamBold
+MinBtn.Parent = TopBar
 Instance.new("UICorner", MinBtn).CornerRadius = UDim.new(0, 6)
 
 local CloseBtn = Instance.new("TextButton", TopBar)
-CloseBtn.Size = UDim2.new(0, 30, 0, 30)
-CloseBtn.Position = UDim2.new(1, -40, 0, 7)
+CloseBtn.Size = UDim2.new(0, 25, 0, 25)
+CloseBtn.Position = UDim2.new(1, -30, 0, 5)
 CloseBtn.BackgroundColor3 = Color3.fromRGB(200, 50, 50)
 CloseBtn.Text = "X"
 CloseBtn.TextColor3 = Color3.fromRGB(255, 255, 255)
 CloseBtn.Font = Enum.Font.GothamBold
+CloseBtn.Parent = TopBar
 Instance.new("UICorner", CloseBtn).CornerRadius = UDim.new(0, 6)
 
 local Sidebar = Instance.new("Frame", MainFrame)
-Sidebar.Size = UDim2.new(0, 130, 1, -60)
-Sidebar.Position = UDim2.new(0, 10, 0, 50)
+Sidebar.Size = UDim2.new(0, 100, 1, -45)
+Sidebar.Position = UDim2.new(0, 10, 0, 40)
 Sidebar.BackgroundColor3 = Color3.fromRGB(25, 25, 35)
 Sidebar.BackgroundTransparency = 0.3
-Sidebar.BorderSizePixel = 0
+Sidebar.Parent = MainFrame
 Instance.new("UICorner", Sidebar).CornerRadius = UDim.new(0, 8)
 
 local ContentArea = Instance.new("Frame", MainFrame)
-ContentArea.Size = UDim2.new(1, -155, 1, -65)
-ContentArea.Position = UDim2.new(0, 145, 0, 50)
+ContentArea.Size = UDim2.new(1, -120, 1, -50)
+ContentArea.Position = UDim2.new(0, 115, 0, 40)
 ContentArea.BackgroundTransparency = 1
 
 local Tabs, TabButtons, CurrentTab = {}, {}, nil
-
-local function createTab(name)
-    local Page = Instance.new("ScrollingFrame")
-    Page.Size = UDim2.new(1, 0, 1, 0)
-    Page.BackgroundTransparency = 1
-    Page.BorderSizePixel = 0
-    Page.ScrollBarThickness = 2
-    Page.ScrollBarImageColor3 = Color3.fromRGB(120, 80, 255)
-    Page.Visible = false
-    Page.CanvasSize = UDim2.new(0, 0, 0, 0)
-    Page.AutomaticCanvasSize = Enum.AutomaticSize.Y
-    Page.Parent = ContentArea
-    local L = Instance.new("UIListLayout")
-    L.SortOrder = Enum.SortOrder.LayoutOrder
-    L.Padding = UDim.new(0, 8)
-    L.Parent = Page
-    Tabs[name] = Page
-end
-
-local function switchTab(name)
-    for tName, page in pairs(Tabs) do page.Visible = (tName == name) end
-    for tName, btn in pairs(TabButtons) do
-        if tName == name then
-            btn.BackgroundColor3 = Color3.fromRGB(60, 50, 90)
-            btn.TextColor3 = Color3.fromRGB(255, 255, 255)
-        else
-            btn.BackgroundColor3 = Color3.fromRGB(25, 25, 35)
-            btn.TextColor3 = Color3.fromRGB(150, 150, 160)
-        end
-    end
-    CurrentTab = name
-end
-
-local function addTabButton(name)
-    local btn = Instance.new("TextButton")
-    btn.Size = UDim2.new(1, -10, 0, 28)
+local function addTab(name)
+    local btn = Instance.new("TextButton", Sidebar)
+    btn.Size = UDim2.new(1, -10, 0, 25)
     btn.BackgroundColor3 = Color3.fromRGB(25, 25, 35)
     btn.Text = name
     btn.TextColor3 = Color3.fromRGB(150, 150, 160)
     btn.Font = Enum.Font.GothamBold
-    btn.TextSize = 12
-    btn.Parent = Sidebar
-    local L = Sidebar:FindFirstChildOfClass("UIListLayout")
-    if not L then
-        L = Instance.new("UIListLayout")
-        L.SortOrder = Enum.SortOrder.LayoutOrder
-        L.Padding = UDim.new(0, 4)
-        L.Parent = Sidebar
-    end
-    btn.LayoutOrder = #TabButtons + 1
+    btn.TextSize = 11
+    local L = Sidebar:FindFirstChild("UIListLayout") or Instance.new("UIListLayout", Sidebar)
+    L.Padding = UDim.new(0, 2)
     Instance.new("UICorner", btn).CornerRadius = UDim.new(0, 6)
-    TabButtons[name] = btn
-    btn.MouseButton1Click:Connect(function() switchTab(name) end)
-    createTab(name)
-    if not CurrentTab then switchTab(name) end
+    local page = Instance.new("ScrollingFrame", ContentArea)
+    page.Size = UDim2.new(1, 0, 1, 0)
+    page.BackgroundTransparency = 1
+    page.AutomaticCanvasSize = Enum.AutomaticSize.Y
+    page.Visible = false
+    Tabs[name], TabButtons[name] = page, btn
+    btn.MouseButton1Click:Connect(function()
+        for n, p in pairs(Tabs) do p.Visible = (n == name) end
+        for n, b in pairs(TabButtons) do
+            b.BackgroundColor3 = (n == name) and Color3.fromRGB(60, 50, 90) or Color3.fromRGB(25, 25, 35)
+        end
+        CurrentTab = name
+    end)
+    if not CurrentTab then CurrentTab = name btn:Fire("MouseButton1Click") end
+    return page
 end
 
 local function createCard(parent, title, height)
-    local Card = Instance.new("Frame")
-    Card.Size = UDim2.new(1, -10, 0, height)
-    Card.BackgroundColor3 = Color3.fromRGB(25, 25, 35)
-    Card.BorderSizePixel = 0
-    Card.Parent = parent
-    Instance.new("UICorner", Card).CornerRadius = UDim.new(0, 8)
-    Instance.new("UIStroke", Card).Color = Color3.fromRGB(60, 60, 90)
-    local Lbl = Instance.new("TextLabel")
-    Lbl.Size = UDim2.new(1, -20, 0, 25)
-    Lbl.Position = UDim2.new(0, 10, 0, 5)
-    Lbl.BackgroundTransparency = 1
-    Lbl.Text = title
-    Lbl.TextColor3 = Color3.fromRGB(220, 220, 255)
-    Lbl.Font = Enum.Font.GothamBold
-    Lbl.TextSize = 13
-    Lbl.TextXAlignment = Enum.TextXAlignment.Left
-    Lbl.Parent = Card
-    return Card
+    local c = Instance.new("Frame", parent)
+    c.Size = UDim2.new(1, -10, 0, height)
+    c.BackgroundColor3 = Color3.fromRGB(35, 35, 50)
+    Instance.new("UICorner", c).CornerRadius = UDim.new(0, 8)
+    local l = Instance.new("TextLabel", c)
+    l.Size = UDim2.new(1, -20, 0, 20)
+    l.Position = UDim2.new(0, 10, 0, 5)
+    l.BackgroundTransparency = 1
+    l.Text = title
+    l.TextColor3 = Color3.fromRGB(220, 220, 255)
+    l.Font = Enum.Font.GothamBold
+    l.TextXAlignment = Enum.TextXAlignment.Left
+    return c
 end
 
 local function createBtn(parent, text, pos, size, color)
     local b = Instance.new("TextButton", parent)
-    b.Size = size
-    b.Position = pos
-    b.BackgroundColor3 = color
+    b.Size = size or UDim2.new(0, 100, 0, 24)
+    b.Position = pos or UDim2.new(0, 10, 0, 30)
+    b.BackgroundColor3 = color or Color3.fromRGB(55, 55, 75)
     b.Text = text
     b.TextColor3 = Color3.fromRGB(255, 255, 255)
-    b.Font = Enum.Font.GothamBold
-    b.TextSize = 12
+    b.Font = Enum.Font.GothamMedium
+    b.TextSize = 11
     Instance.new("UICorner", b).CornerRadius = UDim.new(0, 6)
-    b.MouseEnter:Connect(function() TweenService:Create(b, TweenInfo.new(0.2), {BackgroundTransparency = 0.2}):Play() end)
-    b.MouseLeave:Connect(function() TweenService:Create(b, TweenInfo.new(0.2), {BackgroundTransparency = 0}):Play() end)
     return b
 end
 
-addTabButton("Auto-Farm")
-addTabButton("Webhook")
-addTabButton("Squad")
-addTabButton("Loadouts")
-addTabButton("Debug")
-addTabButton("Settings")
+local squadPage = addTab("Squad")
+local loadPage = addTab("Loadouts")
+local qolPage = addTab("QoL")
 
--- ============ AUTO-FARM ============
-local farmPage = Tabs["Auto-Farm"]
-local FarmCard = createCard(farmPage, "Автоматический фарм", 180)
-local statusLbl = Instance.new("TextLabel", FarmCard)
-statusLbl.Size = UDim2.new(1, -20, 0, 40)
-statusLbl.Position = UDim2.new(0, 10, 0, 30)
-statusLbl.BackgroundColor3 = Color3.fromRGB(15, 15, 22)
-statusLbl.TextColor3 = Color3.fromRGB(100, 255, 100)
-statusLbl.Font = Enum.Font.GothamBold
-statusLbl.TextSize = 14
-Instance.new("UICorner", statusLbl).CornerRadius = UDim.new(0, 6)
-
-local function updateFarmUI()
-    local mode = Settings.IsHellMode and "HELL" or "NORMAL"
-    local stg = Settings.IsHellMode and Settings.HellStage or Settings.NormalStage
-    statusLbl.Text = string.format("Режим: %s | Стадия: %d/15", mode, stg)
-end
-updateFarmUI()
-
-local autoSwitchBtn = createBtn(FarmCard, Settings.AutoLoadoutSwitch and "Авто-смена набора: ВКЛ" or "Авто-смена набора: ВЫКЛ", UDim2.new(0, 10, 0, 80), UDim2.new(1, -20, 0, 28), Settings.AutoLoadoutSwitch and Color3.fromRGB(50, 200, 100) or Color3.fromRGB(60, 60, 80))
-autoSwitchBtn.MouseButton1Click:Connect(function()
-    Settings.AutoLoadoutSwitch = not Settings.AutoLoadoutSwitch
-    autoSwitchBtn.Text = Settings.AutoLoadoutSwitch and "Авто-смена набора: ВКЛ" or "Авто-смена набора: ВЫКЛ"
-    autoSwitchBtn.BackgroundColor3 = Settings.AutoLoadoutSwitch and Color3.fromRGB(50, 200, 100) or Color3.fromRGB(60, 60, 80)
-    saveSettings()
-end)
-
-local startFarmBtn = createBtn(FarmCard, "", UDim2.new(0, 10, 0, 120), UDim2.new(1, -20, 0, 35), Color3.fromRGB(200, 60, 60))
-local function updateStartBtn()
-    if Settings.AutoFarmEnabled then
-        startFarmBtn.Text = "ОСТАНОВИТЬ ФАРМ"
-        startFarmBtn.BackgroundColor3 = Color3.fromRGB(150, 50, 50)
-    else
-        startFarmBtn.Text = "Запустить Фулл-Авто"
-        startFarmBtn.BackgroundColor3 = Color3.fromRGB(60, 180, 60)
-    end
-end
-updateStartBtn()
-
-startFarmBtn.MouseButton1Click:Connect(function()
-    Settings.AutoFarmEnabled = not Settings.AutoFarmEnabled
-    saveSettings()
-    updateStartBtn()
-    if Settings.AutoFarmEnabled then task.spawn(RunSquad) else isSquadRunning = false end
-end)
-
-local matchActionsCard = createCard(farmPage, "Действия после матча", 105)
-local autoLeaveBtn = createBtn(matchActionsCard, Settings.AutoLeaveState and "Авто-Выход: ВКЛ" or "Авто-Выход: ВЫКЛ", UDim2.new(0, 10, 0, 35), UDim2.new(0, 160, 0, 28), Settings.AutoLeaveState and Color3.fromRGB(50, 200, 100) or Color3.fromRGB(60, 60, 80))
-autoLeaveBtn.MouseButton1Click:Connect(function()
-    Settings.AutoLeaveState = not Settings.AutoLeaveState
-    autoLeaveBtn.Text = Settings.AutoLeaveState and "Авто-Выход: ВКЛ" or "Авто-Выход: ВЫКЛ"
-    autoLeaveBtn.BackgroundColor3 = Settings.AutoLeaveState and Color3.fromRGB(50, 200, 100) or Color3.fromRGB(60, 60, 80)
-    saveSettings()
-end)
-
-local autoPlayBtn = createBtn(matchActionsCard, Settings.AutoPlayState and "Авто-Плей: ВКЛ" or "Авто-Плей: ВЫКЛ", UDim2.new(0, 180, 0, 35), UDim2.new(0, 160, 0, 28), Settings.AutoPlayState and Color3.fromRGB(50, 200, 100) or Color3.fromRGB(60, 60, 80))
-autoPlayBtn.MouseButton1Click:Connect(function()
-    Settings.AutoPlayState = not Settings.AutoPlayState
-    autoPlayBtn.Text = Settings.AutoPlayState and "Авто-Плей: ВКЛ" or "Авто-Плей: ВЫКЛ"
-    autoPlayBtn.BackgroundColor3 = Settings.AutoPlayState and Color3.fromRGB(50, 200, 100) or Color3.fromRGB(60, 60, 80)
-    saveSettings()
-end)
-
-local function refreshMatchActionButtons()
-    if autoLeaveBtn then
-        autoLeaveBtn.Text = Settings.AutoLeaveState and "Авто-Выход: ВКЛ" or "Авто-Выход: ВЫКЛ"
-        autoLeaveBtn.BackgroundColor3 = Settings.AutoLeaveState and Color3.fromRGB(50, 200, 100) or Color3.fromRGB(60, 60, 80)
-    end
-    if autoPlayBtn then
-        autoPlayBtn.Text = Settings.AutoPlayState and "Авто-Плей: ВКЛ" or "Авто-Плей: ВЫКЛ"
-        autoPlayBtn.BackgroundColor3 = Settings.AutoPlayState and Color3.fromRGB(50, 200, 100) or Color3.fromRGB(60, 60, 80)
-    end
-end
-
--- ============ AUTO-ABILITY UI ============
-local abilityCard = createCard(farmPage, "Авто-Способности (Abilities)", 150)
-local abEnabledBtn = createBtn(abilityCard, Settings.AutoAbilityEnabled and "Авто-Способности: ВКЛ" or "Авто-Способности: ВЫКЛ", UDim2.new(0, 10, 0, 35), UDim2.new(0, 160, 0, 28), Settings.AutoAbilityEnabled and Color3.fromRGB(50, 200, 100) or Color3.fromRGB(200, 60, 60))
-local abModeBtn = createBtn(abilityCard, "Режим: " .. Settings.AutoAbilityMode, UDim2.new(0, 180, 0, 35), UDim2.new(0, 160, 0, 28), Color3.fromRGB(60, 60, 80))
-local abArgBtn = createBtn(abilityCard, "Аргумент: " .. Settings.AutoAbilityArgMode, UDim2.new(0, 10, 0, 75), UDim2.new(0, 160, 0, 28), Color3.fromRGB(60, 60, 80))
-local abIntBtn = createBtn(abilityCard, ("Интервал: %.1fс"):format(Settings.AutoAbilityInterval), UDim2.new(0, 180, 0, 75), UDim2.new(0, 160, 0, 28), Color3.fromRGB(60, 60, 80))
-local abStatusLbl = Instance.new("TextLabel", abilityCard)
-abStatusLbl.Size = UDim2.new(1, -20, 0, 20)
-abStatusLbl.Position = UDim2.new(0, 10, 0, 115)
-abStatusLbl.BackgroundTransparency = 1
-abStatusLbl.Text = "Ожидание..."
-abStatusLbl.TextColor3 = Color3.fromRGB(150, 220, 255)
-abStatusLbl.Font = Enum.Font.GothamMedium
-abStatusLbl.TextSize = 11
-abStatusLbl.TextXAlignment = Enum.TextXAlignment.Left
-
-local function refreshAbilityUI()
-    abEnabledBtn.Text = Settings.AutoAbilityEnabled and "Авто-Способности: ВКЛ" or "Авто-Способности: ВЫКЛ"
-    abEnabledBtn.BackgroundColor3 = Settings.AutoAbilityEnabled and Color3.fromRGB(50, 200, 100) or Color3.fromRGB(200, 60, 60)
-    abModeBtn.Text = "Режим: " .. Settings.AutoAbilityMode
-    abArgBtn.Text = "Аргумент: " .. Settings.AutoAbilityArgMode
-    abIntBtn.Text = ("Интервал: %.1fс"):format(Settings.AutoAbilityInterval)
-end
-
-abEnabledBtn.MouseButton1Click:Connect(function()
-    Settings.AutoAbilityEnabled = not Settings.AutoAbilityEnabled
-    refreshAbilityUI()
-    saveSettings()
-end)
-abModeBtn.MouseButton1Click:Connect(function()
-    Settings.AutoAbilityMode = (Settings.AutoAbilityMode == "All") and "Priority" or "All"
-    refreshAbilityUI()
-    saveSettings()
-end)
-abArgBtn.MouseButton1Click:Connect(function()
-    if Settings.AutoAbilityArgMode == "Model" then Settings.AutoAbilityArgMode = "Name"
-    else Settings.AutoAbilityArgMode = "Model" end
-    refreshAbilityUI()
-    saveSettings()
-end)
-abIntBtn.MouseButton1Click:Connect(function()
-    local i = Settings.AutoAbilityInterval
-    if i <= 0.5 then Settings.AutoAbilityInterval = 1
-    elseif i < 1 then Settings.AutoAbilityInterval = 2
-    elseif i < 2 then Settings.AutoAbilityInterval = 3
-    else Settings.AutoAbilityInterval = 0.5 end
-    refreshAbilityUI()
-    saveSettings()
-end)
-refreshAbilityUI()
-
--- ============ WEBHOOK ============
-local whPage = Tabs["Webhook"]
-local mainWhCard = createCard(whPage, "Настройки логирования", 165)
-local whToggleBtn = createBtn(mainWhCard, Settings.WebhookEnabled and "Webhooks: ВКЛ" or "Webhooks: ВЫКЛ", UDim2.new(0, 10, 0, 35), UDim2.new(0, 160, 0, 28), Settings.WebhookEnabled and Color3.fromRGB(50, 200, 100) or Color3.fromRGB(60, 60, 80))
-whToggleBtn.MouseButton1Click:Connect(function()
-    Settings.WebhookEnabled = not Settings.WebhookEnabled
-    whToggleBtn.Text = Settings.WebhookEnabled and "Webhooks: ВКЛ" or "Webhooks: ВЫКЛ"
-    whToggleBtn.BackgroundColor3 = Settings.WebhookEnabled and Color3.fromRGB(50, 200, 100) or Color3.fromRGB(60, 60, 80)
-    saveSettings()
-end)
-
-local whRewardBtn = createBtn(mainWhCard, Settings.WebhookRewards and "Награды: ВКЛ" or "Награды: ВЫКЛ", UDim2.new(0, 180, 0, 35), UDim2.new(0, 160, 0, 28), Settings.WebhookRewards and Color3.fromRGB(50, 200, 100) or Color3.fromRGB(60, 60, 80))
-whRewardBtn.MouseButton1Click:Connect(function()
-    Settings.WebhookRewards = not Settings.WebhookRewards
-    whRewardBtn.Text = Settings.WebhookRewards and "Награды: ВКЛ" or "Награды: ВЫКЛ"
-    whRewardBtn.BackgroundColor3 = Settings.WebhookRewards and Color3.fromRGB(50, 200, 100) or Color3.fromRGB(60, 60, 80)
-    saveSettings()
-end)
-
-local whSplitBtn = createBtn(mainWhCard, Settings.WebhookSquadSplit and "Сквад развалился: ВКЛ" or "Сквад развалился: ВЫКЛ", UDim2.new(0, 10, 0, 75), UDim2.new(0, 330, 0, 28), Settings.WebhookSquadSplit and Color3.fromRGB(50, 200, 100) or Color3.fromRGB(60, 60, 80))
-whSplitBtn.MouseButton1Click:Connect(function()
-    Settings.WebhookSquadSplit = not Settings.WebhookSquadSplit
-    whSplitBtn.Text = Settings.WebhookSquadSplit and "Сквад развалился: ВКЛ" or "Сквад развалился: ВЫКЛ"
-    whSplitBtn.BackgroundColor3 = Settings.WebhookSquadSplit and Color3.fromRGB(50, 200, 100) or Color3.fromRGB(60, 60, 80)
-    saveSettings()
-end)
-
-local testWhBtn = createBtn(mainWhCard, "Тест Webhook", UDim2.new(0, 10, 0, 115), UDim2.new(0, 330, 0, 28), Color3.fromRGB(200, 150, 50))
-testWhBtn.MouseButton1Click:Connect(function()
-    if not Settings.WebhookEnabled then return end
-    sendWebhook(Settings.WebhookHell15URL, "✅ Тест", "Webhook успешно подключен!", 3447003)
-end)
-
-local urlsCard = createCard(whPage, "Ссылки (Меняй если сгорят)", 290)
-local function createURLBox(parent, title, settingKey, posY)
-    local lbl = Instance.new("TextLabel", parent)
-    lbl.Size = UDim2.new(0, 80, 0, 20)
-    lbl.Position = UDim2.new(0, 10, 0, posY + 5)
-    lbl.BackgroundTransparency = 1
-    lbl.Text = title
-    lbl.TextColor3 = Color3.fromRGB(200, 200, 255)
-    lbl.Font = Enum.Font.GothamBold
-    lbl.TextSize = 11
-    lbl.TextXAlignment = Enum.TextXAlignment.Left
-
-    local box = Instance.new("TextBox", parent)
-    box.Size = UDim2.new(1, -100, 0, 28)
-    box.Position = UDim2.new(0, 90, 0, posY)
-    box.BackgroundColor3 = Color3.fromRGB(15, 15, 22)
-    box.Text = Settings[settingKey]
-    box.TextColor3 = Color3.fromRGB(255, 255, 255)
-    box.Font = Enum.Font.GothamMedium
-    box.TextSize = 10
-    box.TextXAlignment = Enum.TextXAlignment.Left
-    Instance.new("UICorner", box).CornerRadius = UDim.new(0, 6)
-    box.FocusLost:Connect(function() Settings[settingKey] = box.Text; saveSettings() end)
-end
-
-createURLBox(urlsCard, "Победа:", "WebhookWinURL", 35)
-createURLBox(urlsCard, "Поражение:", "WebhookLoseURL", 70)
-createURLBox(urlsCard, "Shadow:", "WebhookShadowURL", 105)
-createURLBox(urlsCard, "Sukuna:", "WebhookSukunaURL", 140)
-createURLBox(urlsCard, "Scroll:", "WebhookScrollURL", 175)
-createURLBox(urlsCard, "Hell 15:", "WebhookHell15URL", 210)
-createURLBox(urlsCard, "Сквад развалился:", "WebhookSquadSplitURL", 245)
-
--- ============ SQUAD ============
-local squadPage = Tabs["Squad"]
-local SquadCard = createCard(squadPage, "Игроки (1 - Хост)", 195)
+-- === Squad ===
+local SC = createCard(squadPage, "Настройки группы", 210)
 for i = 1, 4 do
-    local box = Instance.new("TextBox", SquadCard)
-    box.Size = UDim2.new(0, 180, 0, 30)
-    box.Position = UDim2.new(0, 10 + ((i-1)%2)*190, 0, 35 + math.floor((i-1)/2)*40)
+    local box = Instance.new("TextBox", SC)
+    box.Size = UDim2.new(0, 200, 0, 30)
+    box.Position = UDim2.new(0, 10 + ((i - 1) % 2) * 210, 0, 35 + math.floor((i - 1) / 2) * 40)
     box.BackgroundColor3 = Color3.fromRGB(15, 15, 22)
     box.Text = Settings.SquadPlayers[i]
-    box.PlaceholderText = "Игрок " .. i
+    box.PlaceholderText = "Игрок " .. i .. (i == 1 and " (Хост)" or "")
     box.TextColor3 = Color3.fromRGB(255, 255, 255)
-    box.Font = Enum.Font.GothamMedium
-    box.TextSize = 13
+    box.TextSize = 12
     Instance.new("UICorner", box).CornerRadius = UDim.new(0, 6)
-    box.FocusLost:Connect(function()
-        Settings.SquadPlayers[i] = trim(box.Text)
-        box.Text = Settings.SquadPlayers[i]
-        saveSettings()
-    end)
+    box.FocusLost:Connect(function() Settings.SquadPlayers[i] = box.Text saveSettings() end)
 end
-
-squadStatusLabel = Instance.new("TextLabel", SquadCard)
+local autoBtn = createBtn(SC, Settings.SquadAutoStart and "Авто-Старт: ВКЛ" or "Авто-Старт: ВЫКЛ",
+    UDim2.new(0, 10, 0, 125), UDim2.new(0, 180, 0, 28),
+    Settings.SquadAutoStart and Color3.fromRGB(50, 200, 100) or Color3.fromRGB(200, 60, 60))
+autoBtn.MouseButton1Click:Connect(function()
+    Settings.SquadAutoStart = not Settings.SquadAutoStart
+    autoBtn.Text = Settings.SquadAutoStart and "Авто-Старт: ВКЛ" or "Авто-Старт: ВЫКЛ"
+    autoBtn.BackgroundColor3 = Settings.SquadAutoStart and Color3.fromRGB(50, 200, 100) or Color3.fromRGB(200, 60, 60)
+    saveSettings()
+end)
+local startBtn = createBtn(SC, "Запустить Сквад", UDim2.new(0, 200, 0, 125), UDim2.new(0, 180, 0, 28), Color3.fromRGB(90, 60, 220))
+startBtn.MouseButton1Click:Connect(function() task.spawn(RunSquad) end)
+squadStatusLabel = Instance.new("TextLabel", SC)
 squadStatusLabel.Size = UDim2.new(1, -20, 0, 20)
-squadStatusLabel.Position = UDim2.new(0, 10, 0, 160)
+squadStatusLabel.Position = UDim2.new(0, 10, 0, 170)
 squadStatusLabel.BackgroundTransparency = 1
 squadStatusLabel.Text = "Ожидание..."
 squadStatusLabel.TextColor3 = Color3.fromRGB(150, 200, 255)
-squadStatusLabel.Font = Enum.Font.GothamMedium
-squadStatusLabel.TextSize = 12
 squadStatusLabel.TextXAlignment = Enum.TextXAlignment.Left
 
--- ============ LOADOUTS ============
-local loadoutPage = Tabs["Loadouts"]
-local LoadoutCard = createCard(loadoutPage, "Быстрые наборы", 160)
+-- === Loadouts ===
+local LC = createCard(loadPage, "Быстрые наборы (Loadouts)", 160)
 for i = 1, 3 do
-    local saveBtn = createBtn(LoadoutCard, "Сохранить "..i, UDim2.new(0, 10, 0, 25 + i*30), UDim2.new(0, 140, 0, 25), Color3.fromRGB(60, 60, 80))
-    local loadBtn = createBtn(LoadoutCard, "Надеть "..i, UDim2.new(0, 160, 0, 25 + i*30), UDim2.new(0, 140, 0, 25), Color3.fromRGB(40, 150, 60))
+    local saveBtn = createBtn(LC, "Сохранить " .. i, UDim2.new(0, 10, 0, 25 + i * 30), UDim2.new(0, 120, 0, 25), Color3.fromRGB(60, 60, 80))
+    local loadBtn = createBtn(LC, "Надеть " .. i, UDim2.new(0, 140, 0, 25 + i * 30), UDim2.new(0, 120, 0, 25), Color3.fromRGB(40, 150, 60))
     saveBtn.MouseButton1Click:Connect(function() SaveLoadout(i) end)
-    loadBtn.MouseButton1Click:Connect(function() LoadLoadout(i, true) end)
+    loadBtn.MouseButton1Click:Connect(function() LoadLoadout(i) end)
 end
-loadoutStatusLabel = Instance.new("TextLabel", LoadoutCard)
+loadoutStatusLabel = Instance.new("TextLabel", LC)
 loadoutStatusLabel.Size = UDim2.new(1, -20, 0, 20)
 loadoutStatusLabel.Position = UDim2.new(0, 10, 0, 130)
 loadoutStatusLabel.BackgroundTransparency = 1
 loadoutStatusLabel.Text = "Ожидание..."
 loadoutStatusLabel.TextColor3 = Color3.fromRGB(150, 200, 255)
-loadoutStatusLabel.Font = Enum.Font.GothamMedium
-loadoutStatusLabel.TextSize = 11
 loadoutStatusLabel.TextXAlignment = Enum.TextXAlignment.Left
 
--- ============ DEBUG ============
-local debugPage = Tabs["Debug"]
-local DebugCard = createCard(debugPage, "Ручная настройка прогресса", 180)
-local normalBox = Instance.new("TextBox", DebugCard)
-normalBox.Size = UDim2.new(0, 70, 0, 28)
-normalBox.Position = UDim2.new(0, 10, 0, 35)
-normalBox.BackgroundColor3 = Color3.fromRGB(15, 15, 22)
-normalBox.Text = tostring(Settings.NormalStage)
-normalBox.TextColor3 = Color3.fromRGB(255, 255, 255)
-normalBox.Font = Enum.Font.GothamBold
-normalBox.TextSize = 13
-Instance.new("UICorner", normalBox).CornerRadius = UDim.new(0, 6)
-
-createBtn(DebugCard, "Применить Normal", UDim2.new(0, 85, 0, 35), UDim2.new(0, 130, 0, 28), Color3.fromRGB(60, 60, 80)).MouseButton1Click:Connect(function()
-    Settings.IsHellMode = false
-    Settings.NormalStage = math.clamp(tonumber(normalBox.Text) or 1, 1, 15)
-    saveSettings()
-    updateFarmUI()
-    normalBox.Text = tostring(Settings.NormalStage)
-end)
-
-local hellBox = Instance.new("TextBox", DebugCard)
-hellBox.Size = UDim2.new(0, 70, 0, 28)
-hellBox.Position = UDim2.new(0, 10, 0, 75)
-hellBox.BackgroundColor3 = Color3.fromRGB(15, 15, 22)
-hellBox.Text = tostring(Settings.HellStage)
-hellBox.TextColor3 = Color3.fromRGB(255, 255, 255)
-hellBox.Font = Enum.Font.GothamBold
-hellBox.TextSize = 13
-Instance.new("UICorner", hellBox).CornerRadius = UDim.new(0, 6)
-
-createBtn(DebugCard, "Применить Hell", UDim2.new(0, 85, 0, 75), UDim2.new(0, 130, 0, 28), Color3.fromRGB(60, 60, 80)).MouseButton1Click:Connect(function()
-    Settings.IsHellMode = true
-    Settings.HellStage = math.clamp(tonumber(hellBox.Text) or 1, 1, 15)
-    saveSettings()
-    updateFarmUI()
-    hellBox.Text = tostring(Settings.HellStage)
-end)
-
-createBtn(DebugCard, "Симулировать ПОБЕДУ", UDim2.new(0, 10, 0, 115), UDim2.new(1, -20, 0, 28), Color3.fromRGB(50, 200, 100)).MouseButton1Click:Connect(function()
-    if Settings.IsHellMode then
-        Settings.HellStage = math.min(Settings.HellStage + 1, 15)
-    else
-        Settings.NormalStage = Settings.NormalStage + 1
-        if Settings.NormalStage > 15 then
-            Settings.IsHellMode = true
-            Settings.NormalStage = 15
-            Settings.HellStage = 1
-        end
-    end
-    saveSettings()
-    updateFarmUI()
-    normalBox.Text = tostring(Settings.NormalStage)
-    hellBox.Text = tostring(Settings.HellStage)
-end)
-
--- ============ SETTINGS ============
-local settingsPage = Tabs["Settings"]
-local QoLCard = createCard(settingsPage, "Механики", 320)
-
-createBtn(QoLCard, "FPS Boost: "..(Settings.FPSBoost and "ВКЛ" or "ВЫКЛ"), UDim2.new(0, 10, 0, 35), UDim2.new(0, 160, 0, 28), Settings.FPSBoost and Color3.fromRGB(50, 200, 100) or Color3.fromRGB(60, 60, 80)).MouseButton1Click:Connect(function(btn)
+-- === QoL ===
+local QC = createCard(qolPage, "Механики и FPS Boost", 240)
+local FPSBtn = createBtn(QC, "FPS Boost: " .. (Settings.FPSBoost and "ВКЛ" or "ВЫКЛ"), UDim2.new(0, 10, 0, 30), UDim2.new(0, 130, 0, 28), Settings.FPSBoost and Color3.fromRGB(50, 200, 100) or Color3.fromRGB(60, 60, 80))
+FPSBtn.MouseButton1Click:Connect(function()
     Settings.FPSBoost = not Settings.FPSBoost
-    btn.Text = "FPS Boost: "..(Settings.FPSBoost and "ВКЛ" or "ВЫКЛ")
-    btn.BackgroundColor3 = Settings.FPSBoost and Color3.fromRGB(50, 200, 100) or Color3.fromRGB(60, 60, 80)
+    FPSBtn.Text = "FPS Boost: " .. (Settings.FPSBoost and "ВКЛ" or "ВЫКЛ")
+    FPSBtn.BackgroundColor3 = Settings.FPSBoost and Color3.fromRGB(50, 200, 100) or Color3.fromRGB(60, 60, 80)
     if Settings.FPSBoost then EnableFPSBoost() else DisableFPSBoost() end
     saveSettings()
 end)
-
-createBtn(QoLCard, "Anti-AFK: "..(Settings.AntiAFK and "ВКЛ" or "ВЫКЛ"), UDim2.new(0, 180, 0, 35), UDim2.new(0, 160, 0, 28), Settings.AntiAFK and Color3.fromRGB(50, 200, 100) or Color3.fromRGB(60, 60, 80)).MouseButton1Click:Connect(function(btn)
+local AutoLeaveBtn = createBtn(QC, "Авто-Выход: " .. (Settings.AutoLeaveState and "ВКЛ" or "ВЫКЛ"), UDim2.new(0, 10, 0, 65), UDim2.new(0, 130, 0, 28), Settings.AutoLeaveState and Color3.fromRGB(50, 200, 100) or Color3.fromRGB(60, 60, 80))
+AutoLeaveBtn.MouseButton1Click:Connect(function()
+    Settings.AutoLeaveState = not Settings.AutoLeaveState
+    AutoLeaveBtn.Text = "Авто-Выход: " .. (Settings.AutoLeaveState and "ВКЛ" or "ВЫКЛ")
+    AutoLeaveBtn.BackgroundColor3 = Settings.AutoLeaveState and Color3.fromRGB(50, 200, 100) or Color3.fromRGB(60, 60, 80)
+    saveSettings()
+end)
+local AutoPlayBtn = createBtn(QC, "Авто-Плей: " .. (Settings.AutoPlayState and "ВКЛ" or "ВЫКЛ"), UDim2.new(0, 150, 0, 65), UDim2.new(0, 130, 0, 28), Settings.AutoPlayState and Color3.fromRGB(50, 200, 100) or Color3.fromRGB(60, 60, 80))
+AutoPlayBtn.MouseButton1Click:Connect(function()
+    Settings.AutoPlayState = not Settings.AutoPlayState
+    AutoPlayBtn.Text = "Авто-Плей: " .. (Settings.AutoPlayState and "ВКЛ" or "ВЫКЛ")
+    AutoPlayBtn.BackgroundColor3 = Settings.AutoPlayState and Color3.fromRGB(50, 200, 100) or Color3.fromRGB(60, 60, 80)
+    saveSettings()
+end)
+local AntiAFKBtn = createBtn(QC, "Anti-AFK: " .. (Settings.AntiAFK and "ВКЛ" or "ВЫКЛ"), UDim2.new(0, 10, 0, 100), UDim2.new(0, 130, 0, 28), Settings.AntiAFK and Color3.fromRGB(50, 200, 100) or Color3.fromRGB(60, 60, 80))
+AntiAFKBtn.MouseButton1Click:Connect(function()
     Settings.AntiAFK = not Settings.AntiAFK
-    btn.Text = "Anti-AFK: "..(Settings.AntiAFK and "ВКЛ" or "ВЫКЛ")
-    btn.BackgroundColor3 = Settings.AntiAFK and Color3.fromRGB(50, 200, 100) or Color3.fromRGB(60, 60, 80)
+    AntiAFKBtn.Text = "Anti-AFK: " .. (Settings.AntiAFK and "ВКЛ" or "ВЫКЛ")
+    AntiAFKBtn.BackgroundColor3 = Settings.AntiAFK and Color3.fromRGB(50, 200, 100) or Color3.fromRGB(60, 60, 80)
     saveSettings()
 end)
-
-createBtn(QoLCard, "Auto-Load (после ТП): "..(Settings.AutoLoad and "ВКЛ" or "ВЫКЛ"), UDim2.new(0, 10, 0, 75), UDim2.new(0, 330, 0, 28), Settings.AutoLoad and Color3.fromRGB(50, 200, 100) or Color3.fromRGB(60, 60, 80)).MouseButton1Click:Connect(function(btn)
-    Settings.AutoLoad = not Settings.AutoLoad
-    btn.Text = "Auto-Load (после ТП): "..(Settings.AutoLoad and "ВКЛ" or "ВЫКЛ")
-    btn.BackgroundColor3 = Settings.AutoLoad and Color3.fromRGB(50, 200, 100) or Color3.fromRGB(60, 60, 80)
-    saveSettings()
-    if Settings.AutoLoad then pcall(function() if queue_on_teleport then queue_on_teleport(string.format('loadstring(game:HttpGet("%s"))()', SCRIPT_URL)) end end) end
-end)
-
-createBtn(QoLCard, "Авто-выход из АФК: "..(Settings.AutoExitAFK and "ВКЛ" or "ВЫКЛ"), UDim2.new(0, 10, 0, 115), UDim2.new(0, 330, 0, 28), Settings.AutoExitAFK and Color3.fromRGB(50, 200, 100) or Color3.fromRGB(60, 60, 80)).MouseButton1Click:Connect(function(btn)
+local AFKExitBtn = createBtn(QC, "АФК-Выход: " .. (Settings.AutoExitAFK and "ВКЛ" or "ВЫКЛ"), UDim2.new(0, 150, 0, 100), UDim2.new(0, 130, 0, 28), Settings.AutoExitAFK and Color3.fromRGB(50, 200, 100) or Color3.fromRGB(60, 60, 80))
+AFKExitBtn.MouseButton1Click:Connect(function()
     Settings.AutoExitAFK = not Settings.AutoExitAFK
-    btn.Text = "Авто-выход из АФК: "..(Settings.AutoExitAFK and "ВКЛ" or "ВЫКЛ")
-    btn.BackgroundColor3 = Settings.AutoExitAFK and Color3.fromRGB(50, 200, 100) or Color3.fromRGB(60, 60, 80)
+    AFKExitBtn.Text = "АФК-Выход: " .. (Settings.AutoExitAFK and "ВКЛ" or "ВЫКЛ")
+    AFKExitBtn.BackgroundColor3 = Settings.AutoExitAFK and Color3.fromRGB(50, 200, 100) or Color3.fromRGB(60, 60, 80)
     saveSettings()
 end)
 
-local scaleLbl = Instance.new("TextLabel", QoLCard)
-scaleLbl.Size = UDim2.new(1, -20, 0, 20)
-scaleLbl.Position = UDim2.new(0, 10, 0, 160)
-scaleLbl.BackgroundTransparency = 1
-scaleLbl.Text = "Масштаб UI: " .. tostring(math.floor(Settings.Scale * 100)) .. "%"
-scaleLbl.TextColor3 = Color3.fromRGB(200, 200, 255)
-scaleLbl.Font = Enum.Font.GothamMedium
-scaleLbl.TextSize = 12
-scaleLbl.TextXAlignment = Enum.TextXAlignment.Left
-
-local minusScaleBtn = createBtn(QoLCard, "-", UDim2.new(0, 10, 0, 185), UDim2.new(0, 40, 0, 28), Color3.fromRGB(60, 60, 80))
-local plusScaleBtn = createBtn(QoLCard, "+", UDim2.new(0, 60, 0, 185), UDim2.new(0, 40, 0, 28), Color3.fromRGB(60, 60, 80))
-
-local function updateScaleText()
-    scaleLbl.Text = "Масштаб UI: " .. tostring(math.floor(Settings.Scale * 100)) .. "%"
-end
-minusScaleBtn.MouseButton1Click:Connect(function()
-    if Settings.Scale > 0.5 then Settings.Scale = Settings.Scale - 0.1; updateScaleText(); updateResponsive(); saveSettings() end
-end)
-plusScaleBtn.MouseButton1Click:Connect(function()
-    if Settings.Scale < 1.5 then Settings.Scale = Settings.Scale + 0.1; updateScaleText(); updateResponsive(); saveSettings() end
+local SmartBtn = createBtn(QC, "Smart Exit: " .. (Settings.SmartAutoLeave and "ВКЛ" or "ВЫКЛ"),
+    UDim2.new(0, 10, 0, 135), UDim2.new(0, 200, 0, 24),
+    Settings.SmartAutoLeave and Color3.fromRGB(50, 200, 100) or Color3.fromRGB(60, 60, 80))
+SmartBtn.MouseButton1Click:Connect(function()
+    Settings.SmartAutoLeave = not Settings.SmartAutoLeave
+    SmartBtn.Text = "Smart Exit: " .. (Settings.SmartAutoLeave and "ВКЛ" or "ВЫКЛ")
+    SmartBtn.BackgroundColor3 = Settings.SmartAutoLeave and Color3.fromRGB(50, 200, 100) or Color3.fromRGB(60, 60, 80)
+    saveSettings()
 end)
 
-if Settings.FPSBoost then task.spawn(EnableFPSBoost) end
+local whBox = Instance.new("TextBox", QC)
+whBox.Size = UDim2.new(1, -20, 0, 24)
+whBox.Position = UDim2.new(0, 10, 0, 165)
+whBox.BackgroundColor3 = Color3.fromRGB(25, 25, 35)
+whBox.Text = Settings.WebhookURL
+whBox.PlaceholderText = "Discord webhook URL..."
+whBox.TextColor3 = Color3.fromRGB(255, 255, 255)
+whBox.TextSize = 10
+whBox.Parent = QC
+Instance.new("UICorner", whBox).CornerRadius = UDim.new(0, 6)
+whBox.FocusLost:Connect(function() Settings.WebhookURL = whBox.Text saveSettings() end)
 
--- ============ AUTO-ABILITY CORE ============
-local towersRemotes = RS:FindFirstChild("Remotes") and RS.Remotes:FindFirstChild("Towers")
-local towersFolder = Workspace:FindFirstChild("Towers")
-
-local BAD_WORDS = {
-    "anim", "cutscene", "vfx", "effect", "hit", "end", "start", "appear",
-    "spawn", "leave", "arrive", "clone", "success", "failed", "death",
-    "projectile", "line", "barrage"
-}
-local PRIORITY_NAMES = {
-    "Ultimate", "Ult", "Ability", "Domain", "DomainActive", "HakariDomain",
-    "Burst", "Rage", "Megaphone", "Chakram", "Boogie", "Celebration", "FocusBlackflash"
-}
-
-local function isBadAbilityName(name)
-    local l = string.lower(name)
-    for _, w in ipairs(BAD_WORDS) do
-        if string.find(l, w, 1, true) then return true end
-    end
-    return false
-end
-
-local function isPriorityAbility(name)
-    for _, p in ipairs(PRIORITY_NAMES) do
-        if string.lower(name) == string.lower(p) then return true end
-    end
-    return false
-end
-
-local function getPlacedUnits()
-    local units = {}
-    if not towersFolder then return units end
-    for _, obj in ipairs(towersFolder:GetChildren()) do
-        if obj:IsA("Model") then
-            local typeName, num = obj.Name:match("^(.+)(%d+)$")
-            if typeName and num then
-                table.insert(units, {model = obj, typeName = typeName, slot = num})
-            end
-        end
-    end
-    return units
-end
-
-local function getAbilityRemotes(towerType)
-    local folder = towersRemotes and towersRemotes:FindFirstChild(towerType)
-    if not folder then return {} end
-    local list = {}
-    for _, r in ipairs(folder:GetChildren()) do
-        if r:IsA("RemoteEvent") then
-            if Settings.AutoAbilityMode == "Priority" then
-                if isPriorityAbility(r.Name) and not isBadAbilityName(r.Name) then
-                    table.insert(list, r)
-                end
-            else
-                if not isBadAbilityName(r.Name) then
-                    table.insert(list, r)
-                end
-            end
-        end
-    end
-    return list
-end
-
-local lastAbilityFired = "—"
-local function fireAbilitiesForUnit(unit)
-    local remotes = getAbilityRemotes(unit.typeName)
-    if #remotes == 0 then return 0 end
-    local arg = (Settings.AutoAbilityArgMode == "Model") and unit.model or unit.model.Name
-    local fired = 0
-    for _, rem in ipairs(remotes) do
-        pcall(function() rem:FireServer(arg) end)
-        fired = fired + 1
-        task.wait(0.05)
-    end
-    if fired > 0 then
-        lastAbilityFired = ("%s (%d рем.)"):format(unit.model.Name, fired)
-    end
-    return fired
-end
-
--- ============ END SCREEN LOGIC ============
-local MatchEnded = false
-local lastEndScreen = nil
-
-local function forceClick(btn)
-    if not btn then return end
-    if firesignal then pcall(firesignal, btn.MouseButton1Click); pcall(firesignal, btn.Activated) end
-    if getconnections then
-        local conns = getconnections(btn.MouseButton1Click)
-        for _, c in ipairs(conns) do pcall(c.Fire) end
-    end
-    pcall(function() btn:Click() end)
-end
-
-local function handleMatchEnd()
-    if MatchEnded then return end
-    MatchEnded = true
-
-    task.spawn(function()
-        local endScreen = nil
-        for i = 1, 10 do
-            local gameGui = G:FindFirstChild("GameGui")
-            endScreen = gameGui and gameGui:FindFirstChild("EndScreen")
-            if endScreen and endScreen.Visible then break end
-            task.wait(1)
-        end
-        if not endScreen or not endScreen.Visible then MatchEnded = false; return end
-        if endScreen == lastEndScreen then MatchEnded = false; return end
-        lastEndScreen = endScreen
-        task.wait(1.5)
-
-        local isVictory = false
-        for _, v in ipairs(endScreen:GetDescendants()) do
-            if v:IsA("TextLabel") and string.find(string.lower(v.Text), "victory") then isVictory = true break end
-        end
-
-        local prevHellStage = Settings.HellStage
-        if isVictory then
-            if Settings.IsHellMode and Settings.HellStage == 15 then
-                sendMatchWebhook(Settings.WebhookHell15URL, "🔥 HELL 15 COMPLETED!", "**Игрок:** " .. LocalPlayer.Name .. "\n**Статус:** ПОБЕДА В ХЕЛЛ 15!", 16711680)
-            else
-                sendMatchWebhook(Settings.WebhookWinURL, "🏆 Victory!", "**Игрок:** " .. LocalPlayer.Name .. "\n**Режим:** " .. (Settings.IsHellMode and "Hell " or "Normal ") .. (Settings.IsHellMode and Settings.HellStage or Settings.NormalStage), 65280)
-            end
-
-            if Settings.IsHellMode then
-                if Settings.HellStage < 15 then Settings.HellStage = Settings.HellStage + 1 end
-                if prevHellStage == 14 and Settings.HellStage == 15 then
-                    Settings.AutoLeaveState = false
-                    Settings.AutoPlayState = true
-                    saveSettings()
-                    refreshMatchActionButtons()
-                    if squadStatusLabel then squadStatusLabel.Text = "15 Hell! Авто-Выход выключен" end
-                end
-            else
-                Settings.NormalStage = Settings.NormalStage + 1
-                if Settings.NormalStage > 15 then
-                    Settings.IsHellMode = true
-                    Settings.NormalStage = 15
-                    Settings.HellStage = 1
-                end
-            end
-            saveSettings()
-            updateFarmUI()
-        else
-            sendMatchWebhook(Settings.WebhookLoseURL, "💀 Game Over", "**Игрок:** " .. LocalPlayer.Name .. "\n**Режим:** " .. (Settings.IsHellMode and "Hell " or "Normal ") .. (Settings.IsHellMode and Settings.HellStage or Settings.NormalStage), 16711680)
-        end
-
-        if Settings.AutoPlayState and not Settings.AutoLeaveState then
-            local replayBtn = endScreen:FindFirstChild("Replay", true)
-            if replayBtn then
-                for i = 1, 5 do
-                    forceClick(replayBtn)
-                    task.wait(0.5)
-                    if not endScreen.Visible then break end
-                end
-            end
-        elseif Settings.AutoLeaveState then
-            local exitBtn = endScreen:FindFirstChild("Exit", true)
-            if exitBtn then
-                for i = 1, 5 do
-                    forceClick(exitBtn)
-                    task.wait(0.5)
-                    if not endScreen.Visible then break end
-                end
-            end
-        end
-
-        local t0 = tick()
-        while endScreen and endScreen.Parent and endScreen.Visible and tick() - t0 < 8 do
-            task.wait(0.25)
-        end
-        task.wait(1)
-
-        if Settings.AutoLeaveState and Settings.AutoFarmEnabled then
-            isSquadRunning = false
-        end
-
-        lastEndScreen = nil
-        MatchEnded = false
-    end)
-end
-
-task.spawn(function()
-    while task.wait(1) do
-        if MatchEnded then continue end
-        local gameGui = G:FindFirstChild("GameGui")
-        if gameGui then
-            local endScreen = gameGui:FindFirstChild("EndScreen")
-            if endScreen and endScreen.Visible then handleMatchEnd() end
-        end
-    end
-end)
-
--- ============ МОНИТОРИНГ ДРОПОВ ============
-task.spawn(function()
-    while task.wait(1) do
-        if not Settings.WebhookEnabled or not Settings.WebhookRewards then continue end
-        local GameGui = G:FindFirstChild("GameGui")
-        local EndScreen = GameGui and GameGui:FindFirstChild("EndScreen")
-        if EndScreen and EndScreen.Visible then
-            local Rewards = EndScreen:FindFirstChild("Rewards")
-            local Dropped = Rewards and Rewards:FindFirstChild("DroppedTower")
-            if Dropped then
-                local Shadow = Dropped:FindFirstChild("ShadowSorcerer")
-                if Shadow and Shadow.Visible and not sentData.Shadow then
-                    sentData.Shadow = true
-                    sendWebhook(Settings.WebhookShadowURL, "🌑 Дроп: Shadow Sorcerer", "**Игрок:** " .. LocalPlayer.Name .. "\n**Сервер:** " .. game.JobId, 10181046)
-                end
-                local Sukuna = Dropped:FindFirstChild("SukunaFinger")
-                if Sukuna and Sukuna.Visible and not sentData.Sukuna then
-                    sentData.Sukuna = true
-                    sendWebhook(Settings.WebhookSukunaURL, "👹 Дроп: Sukuna Finger", "**Игрок:** " .. LocalPlayer.Name .. "\n**Сервер:** " .. game.JobId, 15158332)
-                end
-                local Scroll = Dropped:FindFirstChild("AnniversaryScroll")
-                if Scroll and Scroll.Visible and not sentData.Scroll then
-                    sentData.Scroll = true
-                    sendWebhook(Settings.WebhookScrollURL, "📜 Дроп: Anniversary Scroll", "**Игрок:** " .. LocalPlayer.Name .. "\n**Сервер:** " .. game.JobId, 16776960)
-                end
-            end
-        else
-            sentData = { Shadow = false, Sukuna = false, Scroll = false }
-        end
-    end
+local whBtn = createBtn(QC, "Webhook: " .. (Settings.WebhookEnabled and "ВКЛ" or "ВЫКЛ"), UDim2.new(0, 10, 0, 195), UDim2.new(0, 150, 0, 24), Settings.WebhookEnabled and Color3.fromRGB(50, 200, 100) or Color3.fromRGB(60, 60, 80))
+whBtn.MouseButton1Click:Connect(function()
+    Settings.WebhookEnabled = not Settings.WebhookEnabled
+    whBtn.Text = "Webhook: " .. (Settings.WebhookEnabled and "ВКЛ" or "ВЫКЛ")
+    whBtn.BackgroundColor3 = Settings.WebhookEnabled and Color3.fromRGB(50, 200, 100) or Color3.fromRGB(60, 60, 80)
+    saveSettings()
 end)
 
 -- ============ ФОНОВЫЕ ПРОЦЕССЫ ============
@@ -1399,130 +1005,169 @@ LocalPlayer.Idled:Connect(function()
     end
 end)
 
+LocalPlayer.CharacterAdded:Connect(function()
+    if Settings.FPSBoost then task.wait(2) EnableFPSBoost() end
+end)
+
+-- Авто-выход из АФК
 task.spawn(function()
-    while task.wait(3) do
-        if Settings.AutoFarmEnabled and not MatchEnded and isInLobby() then
-            if not isSquadRunning then task.spawn(RunSquad) end
-        end
+    while task.wait(1) do
+        if not Settings.AutoExitAFK then continue end
+        pcall(function()
+            local pg = LocalPlayer:FindFirstChild("PlayerGui")
+            local sg = pg and pg:FindFirstChild("ScreenGui")
+            if not sg then return end
+            local hasExit = false
+            for _, obj in ipairs(sg:GetDescendants()) do
+                if obj.Name == "Exit" and obj:IsA("GuiButton") and obj.Visible then
+                    hasExit = true break
+                end
+            end
+            if hasExit then exitAFKZone() end
+        end)
     end
 end)
+
+-- EndScreen обработка с новой логикой Smart Exit
+local MatchEnded = false
+local matchWebhookSent = false
+local lastMatchKey = nil
 
 task.spawn(function()
     while task.wait(1) do
-        pcall(function()
-            if Settings.AutoExitAFK then
-                local pg = LocalPlayer:FindFirstChild("PlayerGui")
-                local sg = pg and pg:FindFirstChild("ScreenGui")
-                if sg then
-                    local f1 = sg:FindFirstChild("Frame")
-                    local f2 = sg:FindFirstChild("Frame2")
-                    local hasExit = (f1 and f1.Visible and f1:FindFirstChild("Exit"))
-                                  or (f2 and f2.Visible and f2:FindFirstChild("Exit"))
-                    if hasExit then exitAFKZone() end
-                end
+        local gg = G:FindFirstChild("GameGui")
+        local es = gg and gg:FindFirstChild("EndScreen")
+        if not (es and es.Visible) then
+            if MatchEnded then
+                MatchEnded = false
+                matchWebhookSent = false
+                lastMatchKey = nil
             end
-        end)
-    end
-end)
+            continue
+        end
 
--- ============ AUTO-ABILITY LOOP ============
-local lastAbilityTick = 0
-task.spawn(function()
-    while task.wait(0.2) do
-        pcall(function()
-            if not Settings.AutoAbilityEnabled then return end
-            if MatchEnded then return end
-            if tick() - lastAbilityTick < Settings.AutoAbilityInterval then return end
-            lastAbilityTick = tick()
-            local units = getPlacedUnits()
-            if #units == 0 then return end
-            local total = 0
-            for _, unit in ipairs(units) do
-                if not Settings.AutoAbilityEnabled then break end
-                total = total + fireAbilitiesForUnit(unit)
+        if MatchEnded then continue end
+        MatchEnded = true
+        task.spawn(function()
+            task.wait(1.5)
+            if not es or not es.Visible then
+                MatchEnded = false
+                return
             end
-            if abStatusLbl then
-                abStatusLbl.Text = ("Последнее: %s | всего: %d"):format(lastAbilityFired, total)
-            end
-        end)
-    end
-end)
 
--- ============ WEBHOOK: СКВАД РАЗВАЛИЛСЯ ============
-local lastSplitMissing = nil
-local lastSplitTime = 0
-local missingSince = nil
-local SPLIT_GRACE = 15
-local SPLIT_COOLDOWN = 60
-
-task.spawn(function()
-    while task.wait(5) do
-        pcall(function()
-            if not Settings.WebhookEnabled or not Settings.WebhookSquadSplit then return end
-            if not Settings.AutoFarmEnabled then return end
-            if not isInLobby() then missingSince = nil; return end
-            if isLocalHost() then missingSince = nil; return end
-
-            local hostName = trim(Settings.SquadPlayers[1])
-            if hostName == "" then missingSince = nil; return end
-
-            local missing = nil
-            for _, name in ipairs(getSquadList()) do
-                if not sameName(name, LocalPlayer.Name) then
-                    if not findPlayer(name) then missing = name; break end
+            local isVictory = false
+            for _, v in ipairs(es:GetDescendants()) do
+                if v:IsA("TextLabel") and string.find(string.lower(v.Text), "victory") then
+                    isVictory = true break
                 end
             end
 
-            if missing then
-                if not missingSince then missingSince = tick() end
-                if tick() - missingSince >= SPLIT_GRACE then
-                    local shouldSend = (lastSplitMissing ~= missing) or (tick() - lastSplitTime > SPLIT_COOLDOWN)
-                    if shouldSend then
-                        lastSplitMissing = missing
-                        lastSplitTime = tick()
-                        local url = Settings.WebhookSquadSplitURL ~= "" and Settings.WebhookSquadSplitURL or Settings.WebhookLoseURL
-                        sendWebhook(url, "💔 Сквад развалился",
-                            "**Игрок:** " .. LocalPlayer.Name ..
-                            "\n**Отсутствует:** " .. missing ..
-                            "\n**Режим:** " .. (Settings.IsHellMode and "Hell " or "Normal ") .. (Settings.IsHellMode and Settings.HellStage or Settings.NormalStage),
-                            16753920)
+            -- Webhook: шлёт каждый клиент, 1 раз на матч
+            if not matchWebhookSent then
+                matchWebhookSent = true
+                local outcome = isVictory and "🏆 Победа" or "💀 Поражение"
+                local desc = string.format(
+                    "**Игрок:** %s\n**Роль:** %s\n**Результат:** %s\n**Стейдж:** %s %s\n**Сервер:** %s",
+                    LocalPlayer.Name, myRole(), outcome, tostring(lastStage), tostring(lastMode), game.JobId
+                )
+                local key = "match_" .. game.JobId .. "_" .. tostring(isVictory) .. "_" .. LocalPlayer.Name .. "_" .. tostring(math.floor(tick() / 60))
+                if lastMatchKey ~= key then
+                    lastMatchKey = key
+                    sendWebhookRaw(isVictory and "🏆 Victory" or "💀 Defeat", desc, isVictory and 65280 or 16711680)
+                end
+            end
+
+            -- [v9.5] Smart Exit: Next / Replay / Exit по ситуации
+            local action = nil
+
+            if Settings.AutoLeaveState then
+                action = "Exit"
+                setSquadStatus("AutoLeave → Exit")
+            elseif Settings.SmartAutoLeave then
+                if isVictory then
+                    if lastMode == "Hellmode" and lastStage == 15 then
+                        action = "Replay"
+                        setSquadStatus("Smart: 15 Hell → Replay")
+                    elseif lastMode == "Normal" and lastStage == 15 then
+                        action = "Exit"
+                        setSquadStatus("Smart: 15 Normal → Exit")
+                    else
+                        action = "Next"
+                        setSquadStatus("Smart: " .. lastMode .. " " .. lastStage .. " → PlayNext")
                     end
+                else
+                    action = "Replay"
+                    setSquadStatus("Smart: Lose → Replay")
                 end
             else
-                missingSince = nil
-                if lastSplitMissing then lastSplitMissing = nil end
+                if Settings.AutoPlayState then
+                    action = "Replay"
+                else
+                    action = "Exit"
+                end
             end
+
+            -- Выполнение действия
+            if action == "Next" then
+                local nextBtn = es:FindFirstChild("Next", true)
+                if nextBtn and nextBtn.Visible and R.PlayNext then
+                    pcall(function() R.PlayNext:FireServer() end)
+                    task.wait(3)
+                    if es.Visible then
+                        setSquadStatus("PlayNext не сработал → Replay")
+                        local rb = es:FindFirstChild("Replay", true)
+                        if rb and rb.Visible then robustClick(rb) end
+                    end
+                else
+                    setSquadStatus("Next недоступен → Replay")
+                    local rb = es:FindFirstChild("Replay", true)
+                    if rb and rb.Visible then robustClick(rb) end
+                end
+            elseif action == "Replay" then
+                local rb = es:FindFirstChild("Replay", true)
+                if rb then robustClick(rb) end
+            elseif action == "Exit" then
+                local eb = es:FindFirstChild("Exit", true)
+                if eb then robustClick(eb) end
+            end
+
+            local t0 = tick()
+            while es.Visible and tick() - t0 < 30 do task.wait(0.5) end
+            MatchEnded = false
+            matchWebhookSent = false
         end)
     end
 end)
 
--- ============ ПЕРЕТАСКИВАНИЕ ============
-local dragging, dragInput, dragStart, startPos
-TopBar.InputBegan:Connect(function(input)
-    if input.UserInputType == Enum.UserInputType.MouseButton1 or input.UserInputType == Enum.UserInputType.Touch then
-        dragging = true; dragStart = input.Position; startPos = MainFrame.Position
-        input.Changed:Connect(function()
-            if input.UserInputState == Enum.UserInputState.End then
-                dragging = false
-                Settings.PosX = MainFrame.Position.X.Scale
-                Settings.PosXOffset = MainFrame.Position.X.Offset
-                Settings.PosY = MainFrame.Position.Y.Scale
-                Settings.PosYOffset = MainFrame.Position.Y.Offset
-                saveSettings()
-                task.defer(clampMainFrame)
-            end
-        end)
-    end
+task.spawn(function()
+    task.wait(3)
+    if Settings.SquadAutoStart then RunSquad() end
 end)
-TopBar.InputChanged:Connect(function(input)
-    if input.UserInputType == Enum.UserInputType.MouseMovement or input.UserInputType == Enum.UserInputType.Touch then dragInput = input end
-end)
-UserInputService.InputChanged:Connect(function(input)
-    if input == dragInput and dragging then
-        local delta = input.Position - dragStart
-        MainFrame.Position = UDim2.new(startPos.X.Scale, startPos.X.Offset + delta.X, startPos.Y.Scale, startPos.Y.Offset + delta.Y)
-    end
-end)
+
+-- ============ DRAG & HIDE ============
+local function makeDraggable(frame, dragFrame)
+    local dragging, dragInput, dragStart, startPos
+    dragFrame.InputBegan:Connect(function(input)
+        if input.UserInputType == Enum.UserInputType.MouseButton1 or input.UserInputType == Enum.UserInputType.Touch then
+            dragging = true dragStart = input.Position startPos = frame.Position
+            input.Changed:Connect(function()
+                if input.UserInputState == Enum.UserInputState.End then dragging = false end
+            end)
+        end
+    end)
+    dragFrame.InputChanged:Connect(function(input)
+        if input.UserInputType == Enum.UserInputType.MouseMovement or input.UserInputType == Enum.UserInputType.Touch then
+            dragInput = input
+        end
+    end)
+    UserInputService.InputChanged:Connect(function(input)
+        if input == dragInput and dragging then
+            local delta = input.Position - dragStart
+            frame.Position = UDim2.new(startPos.X.Scale, startPos.X.Offset + delta.X, startPos.Y.Scale, startPos.Y.Offset + delta.Y)
+        end
+    end)
+end
+makeDraggable(MainFrame, TopBar)
 
 local MiniIcon = Instance.new("TextButton")
 MiniIcon.Size = UDim2.new(0, 45, 0, 45)
@@ -1538,13 +1183,28 @@ Instance.new("UICorner", MiniIcon).CornerRadius = UDim.new(1, 0)
 Instance.new("UIStroke", MiniIcon).Color = Color3.fromRGB(120, 80, 255)
 
 MinBtn.MouseButton1Click:Connect(function()
-    MainFrame.Visible = false
-    MiniIcon.Visible = true
+    MainFrame.Visible = false MiniIcon.Visible = true
 end)
 MiniIcon.MouseButton1Click:Connect(function()
-    MainFrame.Visible = true
-    MiniIcon.Visible = false
+    MainFrame.Visible = true MiniIcon.Visible = false
 end)
-CloseBtn.MouseButton1Click:Connect(function()
-    ScreenGui:Destroy()
+
+local miniDrag, miniStart, miniStartPos
+MiniIcon.InputBegan:Connect(function(input)
+    if input.UserInputType == Enum.UserInputType.MouseButton1 or input.UserInputType == Enum.UserInputType.Touch then
+        miniDrag = true miniStart = input.Position miniStartPos = MiniIcon.Position
+    end
 end)
+UserInputService.InputEnded:Connect(function(input)
+    if input.UserInputType == Enum.UserInputType.MouseButton1 or input.UserInputType == Enum.UserInputType.Touch then
+        miniDrag = false
+    end
+end)
+UserInputService.InputChanged:Connect(function(input)
+    if miniDrag and (input.UserInputType == Enum.UserInputType.MouseMovement or input.UserInputType == Enum.UserInputType.Touch) then
+        local delta = input.Position - miniStart
+        MiniIcon.Position = UDim2.new(miniStartPos.X.Scale, miniStartPos.X.Offset + delta.X, miniStartPos.Y.Scale, miniStartPos.Y.Offset + delta.Y)
+    end
+end)
+
+CloseBtn.MouseButton1Click:Connect(function() ScreenGui:Destroy() end)
